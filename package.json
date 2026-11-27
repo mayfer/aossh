@@ -1,0 +1,33 @@
+{
+  "name": "aossh",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Open-ended Agent GUI over SSH with parallel/synchronous Worker + Presenter architecture",
+  "bin": {
+    "aossh": "./src/cli.ts"
+  },
+  "scripts": {
+    "dev": "bun run src/cli.ts serve --local --dev",
+    "build:web": "vite build",
+    "build": "bun run build:web",
+    "start": "bun run src/cli.ts serve",
+    "demo": "bun run src/cli.ts demo",
+    "mcp": "bun run src/cli.ts mcp",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.2.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.6"
+  }
+}

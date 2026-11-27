@@ -1,0 +1,328 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type {
+  AppWatchChange,
+  ExecOptions,
+  ExecResult,
+  Transport,
+  WatchHandle,
+} from "./types.ts";
+import { assertSafeId } from "../shared/validation.ts";
+
+export interface LocalTransportOptions {
+  baseDir?: string;
+  label?: string;
+  pollIntervalMs?: number;
+}
+
+export class LocalTransport implements Transport {
+  readonly kind = "local" as const;
+  readonly label: string;
+  readonly baseDir: string;
+  private readonly pollIntervalMs: number;
+  private closed = false;
+
+  constructor(options: LocalTransportOptions = {}) {
+    const rawBase = options.baseDir ?? path.join(os.homedir(), ".aossh");
+    this.baseDir = path.resolve(rawBase);
+    this.label = options.label ?? `local (${this.baseDir})`;
+    this.pollIntervalMs = options.pollIntervalMs ?? 300;
+  }
+
+  isConnected(): boolean {
+    return !this.closed;
+  }
+
+  async ensureConnected(): Promise<void> {
+    if (this.closed) {
+      throw new Error("LocalTransport is closed");
+    }
+    await fs.mkdir(this.baseDir, { recursive: true });
+  }
+
+  private resolveSafe(relPath: string): string {
+    const normalized = relPath.replace(/^\/+/, "");
+    if (normalized.split("/").includes("..")) {
+      throw new Error(`Unsafe relative path: ${relPath}`);
+    }
+    const full = path.resolve(this.baseDir, normalized);
+    if (full !== this.baseDir && !full.startsWith(this.baseDir + path.sep)) {
+      throw new Error(`Path escapes baseDir: ${relPath}`);
+    }
+    return full;
+  }
+
+  async mkdirp(relPath: string): Promise<void> {
+    const full = this.resolveSafe(relPath);
+    await fs.mkdir(full, { recursive: true });
+  }
+
+  async readFile(relPath: string): Promise<string | null> {
+    const full = this.resolveSafe(relPath);
+    try {
+      return await fs.readFile(full, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  async readTailLines(
+    relPath: string,
+    maxLines: number,
+  ): Promise<{ lines: string[]; byteSize: number }> {
+    const full = this.resolveSafe(relPath);
+    try {
+      const buf = await fs.readFile(full);
+      const text = buf.toString("utf8");
+      const allLines = text.split("\n").filter((l) => l.length > 0);
+      const lines = allLines.length > maxLines ? allLines.slice(-maxLines) : allLines;
+      return { lines, byteSize: buf.byteLength };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return { lines: [], byteSize: 0 };
+      }
+      throw err;
+    }
+  }
+
+  async readFromOffset(
+    relPath: string,
+    byteOffset: number,
+  ): Promise<{ chunk: string; nextOffset: number }> {
+    const full = this.resolveSafe(relPath);
+    let handle: fs.FileHandle | null = null;
+    try {
+      handle = await fs.open(full, "r");
+      const stat = await handle.stat();
+      if (stat.size <= byteOffset) {
+        // Handle file truncation cleanly
+        if (stat.size < byteOffset) {
+          const buf = Buffer.alloc(stat.size);
+          if (stat.size > 0) await handle.read(buf, 0, stat.size, 0);
+          return { chunk: buf.toString("utf8"), nextOffset: stat.size };
+        }
+        return { chunk: "", nextOffset: stat.size };
+      }
+      const toRead = stat.size - byteOffset;
+      const buf = Buffer.alloc(toRead);
+      const { bytesRead } = await handle.read(buf, 0, toRead, byteOffset);
+      return {
+        chunk: buf.subarray(0, bytesRead).toString("utf8"),
+        nextOffset: byteOffset + bytesRead,
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return { chunk: "", nextOffset: 0 };
+      }
+      throw err;
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  async writeFileAtomic(relPath: string, content: string, mode?: number): Promise<void> {
+    const full = this.resolveSafe(relPath);
+    await fs.mkdir(path.dirname(full), { recursive: true });
+    const tmp = `${full}.tmp.${process.pid}.${crypto.randomUUID().slice(0, 8)}`;
+    await fs.writeFile(tmp, content, "utf8");
+    if (mode !== undefined) {
+      await fs.chmod(tmp, mode);
+    }
+    await fs.rename(tmp, full);
+  }
+
+  async appendLine(relPath: string, line: string): Promise<void> {
+    const full = this.resolveSafe(relPath);
+    await fs.mkdir(path.dirname(full), { recursive: true });
+    await fs.appendFile(full, `${line}\n`, "utf8");
+  }
+
+  async listDir(relPath: string): Promise<string[]> {
+    const full = this.resolveSafe(relPath);
+    try {
+      const entries = await fs.readdir(full);
+      return entries.sort();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw err;
+    }
+  }
+
+  async execScript(relScriptPath: string, options: ExecOptions = {}): Promise<ExecResult> {
+    const full = this.resolveSafe(relScriptPath);
+    return this.runProcess(["/bin/sh", full], options);
+  }
+
+  async execCommand(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+    return this.runProcess(["/bin/sh", "-c", command], options);
+  }
+
+  private async runProcess(cmd: string[], options: ExecOptions): Promise<ExecResult> {
+    const started = Date.now();
+    const timeoutMs = options.timeoutMs ?? 30_000;
+
+    const proc = Bun.spawn(cmd, {
+      cwd: options.cwd ?? process.cwd(),
+      stdin: options.stdin !== undefined ? new TextEncoder().encode(options.stdin) : "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, ...(options.env ?? {}) },
+    });
+
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // ignore
+      }
+    }, timeoutMs);
+
+    const readStream = async (
+      stream: ReadableStream<Uint8Array> | null,
+      onChunk?: (chunk: string) => void,
+    ): Promise<string> => {
+      if (!stream) return "";
+      const decoder = new TextDecoder();
+      const reader = stream.getReader();
+      let acc = "";
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const text = decoder.decode(value, { stream: true });
+          acc += text;
+          if (text) onChunk?.(text);
+        }
+        const tail = decoder.decode();
+        if (tail) {
+          acc += tail;
+          onChunk?.(tail);
+        }
+      } catch {
+        // stream closed on kill
+      }
+      return acc;
+    };
+
+    const [stdout, stderr, exitCode] = await Promise.all([
+      readStream(proc.stdout, options.onStdout),
+      readStream(proc.stderr, options.onStderr),
+      proc.exited,
+    ]);
+
+    clearTimeout(timer);
+
+    return {
+      exitCode: timedOut ? 124 : exitCode,
+      stdout,
+      stderr: timedOut ? `${stderr}\n[aossh] Command timed out after ${timeoutMs}ms` : stderr,
+      durationMs: Date.now() - started,
+      timedOut,
+    };
+  }
+
+  watchApp(
+    appId: string,
+    onChange: (change: AppWatchChange) => void,
+    onError?: (error: Error) => void,
+  ): WatchHandle {
+    assertSafeId(appId, "appId");
+    const appDir = this.resolveSafe(`apps/${appId}`);
+    let stopped = false;
+    let lastManifestSig = "";
+    let lastStateSig = "";
+    let lastEventsSig = "";
+    let lastInboxSig = "";
+    let lastActivitySig = "";
+    let lastPresenterInboxSig = "";
+    let lastPresenterChatSig = "";
+
+    const statSig = async (p: string): Promise<string> => {
+      try {
+        const s = await fs.stat(p);
+        return `${s.size}:${s.mtimeMs}`;
+      } catch {
+        return "";
+      }
+    };
+
+    const dirSig = async (p: string): Promise<string> => {
+      try {
+        const entries = (await fs.readdir(p)).filter((f) => !f.includes(".tmp.")).sort();
+        const parts = await Promise.all(
+          entries.map(async (name) => `${name}=${await statSig(path.join(p, name))}`),
+        );
+        return parts.join("|");
+      } catch {
+        return "";
+      }
+    };
+
+    const tick = async () => {
+      if (stopped || this.closed) return;
+      try {
+        const [mSig, sSig, eSig, iSig, aSig, piSig, pcSig] = await Promise.all([
+          statSig(path.join(appDir, "manifest.json")),
+          dirSig(path.join(appDir, "state")),
+          statSig(path.join(appDir, "work", "events.jsonl")),
+          statSig(path.join(appDir, "inbox.jsonl")),
+          statSig(path.join(appDir, "work", "activity.json")),
+          statSig(path.join(appDir, "presenter_inbox.jsonl")),
+          statSig(path.join(appDir, "presenter_chat.jsonl")),
+        ]);
+
+        if (mSig !== lastManifestSig) {
+          lastManifestSig = mSig;
+          onChange({ kind: "manifest" });
+        }
+        if (sSig !== lastStateSig) {
+          lastStateSig = sSig;
+          onChange({ kind: "state" });
+        }
+        if (eSig !== lastEventsSig) {
+          lastEventsSig = eSig;
+          onChange({ kind: "events" });
+        }
+        if (iSig !== lastInboxSig) {
+          lastInboxSig = iSig;
+          onChange({ kind: "inbox" });
+        }
+        if (aSig !== lastActivitySig) {
+          lastActivitySig = aSig;
+          onChange({ kind: "activity" });
+        }
+        if (piSig !== lastPresenterInboxSig) {
+          lastPresenterInboxSig = piSig;
+          onChange({ kind: "presenter_inbox" });
+        }
+        if (pcSig !== lastPresenterChatSig) {
+          lastPresenterChatSig = pcSig;
+          onChange({ kind: "presenter_chat" });
+        }
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error(String(err)));
+      }
+    };
+
+    const interval = setInterval(() => {
+      void tick();
+    }, this.pollIntervalMs);
+
+    void tick();
+
+    return {
+      close: () => {
+        stopped = true;
+        clearInterval(interval);
+      },
+    };
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+  }
+}

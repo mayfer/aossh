@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.bun-tmp/
+.aossh-*
+.openrouter-models.json
+*.log
+.DS_Store
