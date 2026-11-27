@@ -106,8 +106,8 @@ Neither agent ever mutates a file owned by the other — eliminating race condit
 ```mermaid
 flowchart TD
     subgraph UserInputs["Two Isolated User Input Channels"]
-        WorkerBar["[TO: WORKER] Prompt Bar &<br/>GUI Form / Action Intents"]
-        PresenterBar["[TO: PRESENTER] / [PRESENTER CHAT]<br/>UI-Only Layout & Control Demands"]
+        WorkerBar["Worker Prompt Dock &<br/>GUI Form / Action Intents"]
+        PresenterBar["Presenter Direct Chat Popover<br/>UI-Only Layout & Control Demands"]
     end
 
     subgraph RemoteFiles["~/.aossh/apps/<app-id>/ (Single-Writer Files)"]
@@ -148,8 +148,8 @@ flowchart TD
 ### 4. Dual Visual Design System
 
 `aossh` deliberately uses **two contrasting visual worlds** (see [docs/STYLE_GUIDE.md](docs/STYLE_GUIDE.md)):
-1. **Outer `aossh` Wrapper (BIOS Setup Utility):** Cobalt/navy chrome, sharp `0px` box frames, monospace uppercase menus, live 3-cell **Worker / Presenter / UI Freshness** telemetry bar (explicitly flagging when the Worker is ahead with `+N` unpresented updates), and isolated `[TO: WORKER]` / `[TO: PRESENTER]` inputs.
-2. **Inner Built-in Presenter Components (Minimalist Editorial Web UI):** Quiet paper canvas (`#f3f4f6`), clear section groupings, crisp white cards, `IBM Plex Sans` + `IBM Plex Mono`, zero rounded corners (except 7px circular status dots and radio inputs), consistent bottom-right elevation shadows (`inset` → `section` → `card` → `control` → `modal`), subtle desaturated semantic colors, and zero animating hover states.
+1. **Outer `aossh` Wrapper (Minimalist BIOS Style):** A single compact cobalt top bar, calm deep-navy sidebar, and unified bottom dock — flat color-block hierarchy with minimal borders, two live agent busy indicators (**Worker** and **Presenter**), and quick bottom popovers for both **Worker Raw Stream** and isolated **Presenter Chat**.
+2. **Inner Built-in Presenter Components (Minimalist Editorial Web UI):** Quiet paper canvas (`#eef1f5`), clear section groupings, borderless pure-white cards elevated by consistent bottom-right shadows (`inset` → `section` → `card` → `control` → `modal`), `IBM Plex Sans` + `IBM Plex Mono`, zero rounded corners (except 7px circular status dots and radio inputs), subtle desaturated semantic colors, and zero animating hover states.
 
 ### 5. Security & Reliability Guarantees
 - **Loopback-first, Tailscale-ready:** Binds `127.0.0.1` by default; `--tailscale` binds strictly to the host's Tailscale IPv4 (`100.x.y.z`) and enforces `?token=<session-token>` + `HttpOnly; SameSite=Strict` cookie auth + `Origin` checks.

@@ -6,17 +6,17 @@ import { RawStreamView } from "./components/RawStreamView.tsx";
 import { ScreenRenderer } from "./components/ScreenRenderer.tsx";
 import { useBridge } from "./hooks/useBridge.ts";
 
-type ViewMode = "gui" | "split" | "stream";
+type StreamDrawerTab = "closed" | "worker" | "presenter";
 type PromptTarget = "worker" | "presenter";
 
 export function App() {
   const bridge = useBridge();
-  const [viewMode, setViewMode] = useState<ViewMode>("gui");
+  const [drawerTab, setDrawerTab] = useState<StreamDrawerTab>("closed");
+  const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [promptTarget, setPromptTarget] = useState<PromptTarget>("worker");
   const [promptText, setPromptText] = useState("");
   const [sendingPrompt, setSendingPrompt] = useState(false);
   const [showContract, setShowContract] = useState(false);
-  const [showPresenterChat, setShowPresenterChat] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
 
   const [newTitle, setNewTitle] = useState("");
@@ -30,19 +30,23 @@ export function App() {
   const activity = snapshot?.activity ?? defaultActivityState();
   const isConnected = bridge.wsConnected && bridge.hostConnected;
   const hasScreen = Boolean(snapshot?.screen && (manifest?.revision ?? 0) > 0);
-  const effectiveView: ViewMode = hasScreen ? viewMode : "stream";
 
+  // Close drawer cleanly when switching to a Rev 0 app (since Rev 0 already renders the full raw stream)
   useEffect(() => {
-    if (manifest?.revision === 1) {
-      setViewMode((prev) => (prev === "stream" ? "gui" : prev));
+    if (!hasScreen && drawerTab === "worker") {
+      setDrawerTab("closed");
     }
-  }, [manifest?.revision]);
+  }, [hasScreen, drawerTab]);
 
   const workerBusy =
     activity.worker.status === "working" || activity.worker.status === "waiting_sync";
   const presenterBusy =
     activity.presenter.status === "working" || activity.presenter.status === "publishing";
-  const behind = activity.presentationBehind;
+
+  const toggleDrawer = (tab: "worker" | "presenter") => {
+    setPromptTarget(tab);
+    setDrawerTab((cur) => (cur === tab ? "closed" : tab));
+  };
 
   const handleSendPrompt = async (overrideText?: string, forceTarget?: PromptTarget) => {
     const text = (overrideText ?? promptText).trim();
@@ -59,12 +63,12 @@ export function App() {
         });
         if (res.ok && target === "presenter" && res.appId) {
           await bridge.sendPresenterPrompt(res.appId, text);
-          setShowPresenterChat(true);
+          setDrawerTab("presenter");
         }
         if (res.ok && !overrideText) setPromptText("");
       } else if (target === "presenter") {
         const res = await bridge.sendPresenterPrompt(bridge.selectedAppId, text);
-        setShowPresenterChat(true);
+        setDrawerTab("presenter");
         if (res.ok && !overrideText) setPromptText("");
       } else {
         const res = await bridge.sendPrompt(bridge.selectedAppId, text);
@@ -97,48 +101,155 @@ export function App() {
     }
   };
 
+  const workerStatusLabel =
+    activity.worker.status === "working"
+      ? "BUSY"
+      : activity.worker.status === "waiting_sync"
+        ? "SYNC WAIT"
+        : activity.worker.status === "error"
+          ? "ERROR"
+          : "IDLE";
+
+  const presenterStatusLabel =
+    activity.presenter.status === "working"
+      ? "BUSY"
+      : activity.presenter.status === "publishing"
+        ? "PUBLISHING"
+        : activity.presenter.status === "error"
+          ? "ERROR"
+          : "IDLE";
+
   return (
     <div className="bios-shell">
-      {/* Top BIOS Title Bar */}
-      <header className="bios-titlebar">
-        <div className="bios-titlebar-left">
-          <span className="bios-brand">AOSSH SETUP UTILITY v0.1</span>
-          <span className="bios-sep">│</span>
-          <span className="bios-target" title={bridge.targetLabel}>
-            {bridge.targetLabel.toUpperCase()}
+      {/* Single Minimalist BIOS Top Bar */}
+      <header className="bios-topbar">
+        <div className="bios-topbar-left">
+          <span className="bios-brand">AOSSH</span>
+          <span className="bios-host" title={bridge.targetLabel}>
+            {bridge.targetLabel.replace(/^ssh:\/\//i, "")}
           </span>
+          {manifest && (
+            <>
+              <span className="bios-divider">/</span>
+              <span className="bios-app-title">{manifest.title}</span>
+              <span className="bios-rev-chip">
+                {manifest.revision === 0 ? "REV 0" : `REV ${manifest.revision}`}
+              </span>
+            </>
+          )}
         </div>
-        <div className="bios-titlebar-right">
-          <span className="bios-agent-label">
-            AGENTS: {bridge.agentAttached ? (bridge.agentProvider ?? "ATTACHED") : "EXTERNAL"}
-          </span>
-          <span className={`bios-conn ${isConnected ? "ok" : "err"}`}>
-            {isConnected ? "[LINK: UP]" : "[LINK: DOWN / STALE]"}
+
+        <div className="bios-topbar-right">
+          {/* Two clean Agent Busy Indicators: Worker & Presenter */}
+          {manifest && (
+            <div className="bios-status-pair">
+              <button
+                type="button"
+                className={`bios-agent-pill ${
+                  workerBusy
+                    ? "busy-worker"
+                    : activity.worker.status === "error"
+                      ? "err"
+                      : "idle"
+                }`}
+                title={activity.worker.detail ?? "Worker status"}
+                onClick={() => (hasScreen ? toggleDrawer("worker") : undefined)}
+              >
+                <span className={workerBusy ? "bios-blink" : ""}>●</span>
+                <span>WORKER</span>
+                <span className="bios-pill-state">{workerStatusLabel}</span>
+                {workerBusy && activity.worker.detail && (
+                  <span className="bios-pill-detail">{activity.worker.detail}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className={`bios-agent-pill ${
+                  presenterBusy
+                    ? "busy-presenter"
+                    : activity.presenter.status === "error"
+                      ? "err"
+                      : "idle"
+                }`}
+                title={activity.presenter.detail ?? "Presenter status"}
+                onClick={() => toggleDrawer("presenter")}
+              >
+                <span className={presenterBusy ? "bios-blink" : ""}>●</span>
+                <span>PRESENTER</span>
+                <span className="bios-pill-state">{presenterStatusLabel}</span>
+                {presenterBusy && activity.presenter.detail && (
+                  <span className="bios-pill-detail">{activity.presenter.detail}</span>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Compact Flat Controls (no brackets, no noisy borders) */}
+          {manifest && (
+            <div className="bios-seg">
+              <button
+                className={`bios-btn ${manifest.mode === "async" ? "active" : ""}`}
+                disabled={!isConnected}
+                onClick={() => void bridge.setMode(manifest.appId, "async")}
+              >
+                Async
+              </button>
+              <button
+                className={`bios-btn ${manifest.mode === "sync" ? "active" : ""}`}
+                disabled={!isConnected}
+                onClick={() => void bridge.setMode(manifest.appId, "sync")}
+              >
+                Sync
+              </button>
+            </div>
+          )}
+
+          {manifest && bridge.agentAttached && (
+            <button
+              className="bios-btn"
+              disabled={!isConnected || presenterBusy}
+              onClick={() => void bridge.triggerPresenterSync(manifest.appId)}
+              title="Ask Presenter to inspect latest work and update GUI"
+            >
+              Sync UI
+            </button>
+          )}
+
+          {snapshot && (
+            <button
+              className="bios-btn"
+              onClick={() => setShowContract(true)}
+              title="Inspect Presenter contract, exposed ops, and state"
+            >
+              Contract ({snapshot.contract?.ops.length ?? 0})
+            </button>
+          )}
+
+          <span className={`bios-link-badge ${isConnected ? "ok" : "err"}`}>
+            {isConnected ? "LIVE" : "OFFLINE"}
           </span>
         </div>
       </header>
 
-      {/* Main BIOS Frame: Sidebar + Workspace + Optional Presenter Direct Chat */}
-      <div className="bios-frame">
-        {/* Left BIOS Menu Sidebar */}
+      {/* Main Split: Quiet BIOS Sidebar + Viewport */}
+      <div className="bios-body">
         <aside className="bios-sidebar">
-          <div className="bios-sidebar-head">
-            <div className="bios-section-label">── APPS DIRECTORY ──</div>
+          <div className="bios-sidebar-top">
+            <span className="bios-sidebar-label">APPS</span>
             <button
-              className="bios-btn bios-btn-primary bios-btn-full"
+              className="bios-btn bios-btn-accent"
               disabled={!isConnected}
               onClick={() => setShowNewModal(true)}
             >
-              [+ NEW AGENT APP]
+              + New
             </button>
           </div>
 
           <div className="bios-app-list">
             {bridge.apps.length === 0 ? (
               <div className="bios-empty-list">
-                NO APPS ON HOST.
-                <br />
-                SEND A PROMPT BELOW OR SELECT [+ NEW AGENT APP].
+                No apps yet. Type a prompt below or click + New.
               </div>
             ) : (
               bridge.apps.map((app) => (
@@ -147,10 +258,7 @@ export function App() {
                   className={`bios-app-item ${bridge.selectedAppId === app.appId ? "active" : ""}`}
                   onClick={() => bridge.selectApp(app.appId)}
                 >
-                  <div className="bios-app-name">
-                    {bridge.selectedAppId === app.appId ? "▶ " : "  "}
-                    {app.title}
-                  </div>
+                  <div className="bios-app-name">{app.title}</div>
                   <div className="bios-app-meta">
                     <span>REV {app.revision}</span>
                     <span>{app.mode.toUpperCase()}</span>
@@ -161,242 +269,34 @@ export function App() {
           </div>
 
           <div className="bios-sidebar-foot">
-            <div>TRANSPORT: {bridge.transportKind.toUpperCase()}</div>
-            <div>SHELL: ZERO-INSTALL POSIX</div>
+            <div title={bridge.agentProvider}>
+              {bridge.agentAttached ? (bridge.agentProvider ?? "Agents attached") : "External agents"}
+            </div>
           </div>
         </aside>
 
-        {/* Center Pane: BIOS Command Bar + Busy Telemetry + Presenter/Raw Viewport + Bottom Prompt */}
+        {/* Center Column: Alerts + Canvas + Bottom Stream Popover + Unified Prompt Bar */}
         <main className="bios-main">
-          {/* BIOS Top Control Bar */}
-          <div className="bios-menubar">
-            <div className="bios-menubar-left">
-              <span className="bios-app-heading">
-                {manifest ? manifest.title.toUpperCase() : "NO ACTIVE APP"}
-              </span>
-              {manifest && (
-                <span className={`bios-tag ${manifest.revision === 0 ? "yellow" : "cyan"}`}>
-                  {manifest.revision === 0 ? "REV 0 :: RAW STREAM" : `REV ${manifest.revision}`}
-                </span>
-              )}
-            </div>
-
-            <div className="bios-menubar-controls">
-              {manifest && (
-                <div className="bios-group" title="Coordination mode">
-                  <button
-                    className={`bios-btn ${manifest.mode === "async" ? "active" : ""}`}
-                    disabled={!isConnected}
-                    onClick={() => void bridge.setMode(manifest.appId, "async")}
-                  >
-                    [ASYNC]
-                  </button>
-                  <button
-                    className={`bios-btn ${manifest.mode === "sync" ? "active" : ""}`}
-                    disabled={!isConnected}
-                    onClick={() => void bridge.setMode(manifest.appId, "sync")}
-                  >
-                    [SYNC]
-                  </button>
-                </div>
-              )}
-
-              {hasScreen && (
-                <div className="bios-group" title="Viewport mode">
-                  <button
-                    className={`bios-btn ${effectiveView === "gui" ? "active" : ""}`}
-                    onClick={() => setViewMode("gui")}
-                  >
-                    [GUI]
-                  </button>
-                  <button
-                    className={`bios-btn ${effectiveView === "split" ? "active" : ""}`}
-                    onClick={() => setViewMode("split")}
-                  >
-                    [SPLIT]
-                  </button>
-                  <button
-                    className={`bios-btn ${effectiveView === "stream" ? "active" : ""}`}
-                    onClick={() => setViewMode("stream")}
-                  >
-                    [RAW]
-                  </button>
-                </div>
-              )}
-
-              {manifest && bridge.agentAttached && (
-                <button
-                  className="bios-btn"
-                  disabled={!isConnected || presenterBusy}
-                  onClick={() => void bridge.triggerPresenterSync(manifest.appId)}
-                >
-                  {presenterBusy ? "[SYNCING...]" : "[SYNC UI]"}
-                </button>
-              )}
-
-              {snapshot && (
-                <button
-                  className={`bios-btn ${showPresenterChat ? "active" : ""}`}
-                  onClick={() => setShowPresenterChat((v) => !v)}
-                >
-                  [PRESENTER CHAT{snapshot.presenterChat.length > 0 ? ` (${snapshot.presenterChat.length})` : ""}]
-                </button>
-              )}
-
-              {snapshot && (
-                <button className="bios-btn" onClick={() => setShowContract(true)}>
-                  [CONTRACT: {snapshot.contract?.ops.length ?? 0} OPS]
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Real-Time Busy & UI Freshness Telemetry Strip */}
-          {manifest && (
-            <div className="bios-telemetry">
-              {/* Worker State */}
-              <div
-                className={`bios-telem-cell ${
-                  activity.worker.status === "working"
-                    ? "busy-worker"
-                    : activity.worker.status === "waiting_sync"
-                      ? "busy-sync"
-                      : activity.worker.status === "error"
-                        ? "err"
-                        : "idle"
-                }`}
-              >
-                <div className="bios-telem-head">
-                  <span className="bios-telem-label">WORKER</span>
-                  <span className="bios-telem-state">
-                    {workerBusy && <span className="bios-blink">■ </span>}
-                    {activity.worker.status === "working"
-                      ? "BUSY"
-                      : activity.worker.status === "waiting_sync"
-                        ? "WAIT SYNC"
-                        : activity.worker.status === "error"
-                          ? "ERROR"
-                          : "IDLE"}
-                  </span>
-                </div>
-                <div className="bios-telem-detail" title={activity.worker.detail}>
-                  {activity.worker.detail ?? "Ready"}
-                </div>
-              </div>
-
-              {/* Presenter State */}
-              <div
-                className={`bios-telem-cell ${
-                  presenterBusy
-                    ? "busy-presenter"
-                    : activity.presenter.status === "done"
-                      ? "ok"
-                      : activity.presenter.status === "error"
-                        ? "err"
-                        : "idle"
-                }`}
-              >
-                <div className="bios-telem-head">
-                  <span className="bios-telem-label">PRESENTER</span>
-                  <span className="bios-telem-state">
-                    {presenterBusy && <span className="bios-blink">■ </span>}
-                    {activity.presenter.status === "working"
-                      ? "BUILDING UI"
-                      : activity.presenter.status === "publishing"
-                        ? "PUBLISHING"
-                        : activity.presenter.status === "done"
-                          ? "DONE"
-                          : activity.presenter.status === "error"
-                            ? "ERROR"
-                            : "IDLE"}
-                  </span>
-                </div>
-                <div className="bios-telem-detail" title={activity.presenter.detail}>
-                  {activity.presenter.detail ?? "Standing by"}
-                </div>
-              </div>
-
-              {/* Sync / UI Freshness State */}
-              <div
-                className={`bios-telem-cell ${
-                  presenterBusy
-                    ? "busy-presenter"
-                    : behind
-                      ? "warn-behind"
-                      : manifest.revision === 0
-                        ? "idle"
-                        : "ok"
-                }`}
-              >
-                <div className="bios-telem-head">
-                  <span className="bios-telem-label">UI FRESHNESS</span>
-                  <span className="bios-telem-state">
-                    {presenterBusy
-                      ? "UPDATING UI..."
-                      : behind
-                        ? `WORKER AHEAD (+${activity.unpresentedEventCount})`
-                        : manifest.revision === 0
-                          ? "RAW STREAM"
-                          : `CAUGHT UP (REV ${manifest.revision})`}
-                  </span>
-                </div>
-                <div className="bios-telem-detail bios-telem-row">
-                  <span>
-                    {presenterBusy
-                      ? workerBusy
-                        ? "Worker active; Presenter updating UI in parallel"
-                        : "Presenter finalizing latest UI revision"
-                      : behind
-                        ? workerBusy
-                          ? "Worker active — newer updates not yet reflected in UI"
-                          : "Newer Worker updates pending presentation"
-                        : manifest.revision === 0
-                          ? "Waiting for Presenter to publish Revision 1"
-                          : "Presentation reflects latest Worker state"}
-                  </span>
-                  {behind && !presenterBusy && bridge.agentAttached && (
-                    <button
-                      className="bios-btn bios-btn-inline"
-                      disabled={!isConnected}
-                      onClick={() => void bridge.triggerPresenterSync(manifest.appId)}
-                    >
-                      [SYNC NOW]
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Error / Disconnect / Revision Warnings */}
           {!isConnected && (
-            <div className="bios-banner err">
-              <span>
-                [DISCONNECTED] SHOWING STALE DATA. ACTIONS DISABLED; MUTATIONS NEVER AUTO-RETRY.{" "}
-                {bridge.connectionDetail ? `(${bridge.connectionDetail})` : ""}
-              </span>
+            <div className="bios-alert err">
+              Disconnected — displaying stale data. Actions disabled; mutations never auto-retry.
+              {bridge.connectionDetail ? ` (${bridge.connectionDetail})` : ""}
             </div>
           )}
 
           {snapshot?.revisionError && (
-            <div className="bios-banner warn">
-              <span>
-                [MALFORMED REV {manifest?.revision}] {snapshot.revisionError}.{" "}
-                {snapshot.screen ? "KEEPING LAST VALID SCREEN." : "SHOWING RAW STREAM."}
-              </span>
+            <div className="bios-alert warn">
+              Malformed revision {manifest?.revision}: {snapshot.revisionError}.{" "}
+              {snapshot.screen ? "Keeping last valid screen." : "Showing raw stream."}
             </div>
           )}
 
-          {bridge.errorBanner && (
-            <div className="bios-banner err">
-              <span>[ERROR] {bridge.errorBanner}</span>
-            </div>
-          )}
+          {bridge.errorBanner && <div className="bios-alert err">{bridge.errorBanner}</div>}
 
-          {/* Embedded Viewport: Presenter Canvas (Minimalist Web UI) and/or Raw Stream */}
-          <div className={`bios-viewport ${effectiveView === "split" ? "split" : ""}`}>
-            {(effectiveView === "gui" || effectiveView === "split") && snapshot?.screen && (
-              <div className="bios-pane-scroll presenter-host">
+          {/* Primary Viewport */}
+          <div className="bios-viewport-wrap">
+            {hasScreen && snapshot?.screen ? (
+              <div className="bios-canvas-scroll">
                 <ScreenRenderer
                   key={`${manifest?.appId ?? ""}-rev-${manifest?.revision ?? 0}`}
                   screen={snapshot.screen}
@@ -412,12 +312,8 @@ export function App() {
                   }}
                 />
               </div>
-            )}
-
-            {(effectiveView === "stream" || effectiveView === "split") && (
-              <div
-                className={`bios-pane-scroll raw-host ${effectiveView === "split" ? "split-divider" : ""}`}
-              >
+            ) : (
+              <div className="bios-raw-scroll">
                 <RawStreamView
                   events={snapshot?.events ?? []}
                   revision={manifest?.revision ?? 0}
@@ -428,20 +324,92 @@ export function App() {
                 />
               </div>
             )}
+
+            {/* Bottom Popover Drawer for Quick Access to Worker Stream & Direct Presenter Chat */}
+            {drawerTab !== "closed" && snapshot && (
+              <div className={`bios-popover ${drawerExpanded ? "expanded" : ""}`}>
+                <div className="bios-popover-head">
+                  <div className="bios-popover-tabs">
+                    {hasScreen && (
+                      <button
+                        type="button"
+                        className={`bios-popover-tab ${drawerTab === "worker" ? "active" : ""}`}
+                        onClick={() => {
+                          setDrawerTab("worker");
+                          setPromptTarget("worker");
+                        }}
+                      >
+                        <span className={workerBusy ? "bios-txt-yellow bios-blink" : "bios-txt-muted"}>
+                          ●
+                        </span>
+                        <span>Worker Raw Stream</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`bios-popover-tab ${drawerTab === "presenter" ? "active-cyan" : ""}`}
+                      onClick={() => {
+                        setDrawerTab("presenter");
+                        setPromptTarget("presenter");
+                      }}
+                    >
+                      <span
+                        className={presenterBusy ? "bios-txt-cyan bios-blink" : "bios-txt-muted"}
+                      >
+                        ●
+                      </span>
+                      <span>Presenter Chat (Isolated)</span>
+                    </button>
+                  </div>
+
+                  <div className="bios-popover-actions">
+                    <button
+                      type="button"
+                      className="bios-btn"
+                      onClick={() => setDrawerExpanded((e) => !e)}
+                    >
+                      {drawerExpanded ? "Compact" : "Expand"}
+                    </button>
+                    <button
+                      type="button"
+                      className="bios-btn"
+                      onClick={() => setDrawerTab("closed")}
+                    >
+                      Hide
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bios-popover-body">
+                  {drawerTab === "worker" ? (
+                    <RawStreamView
+                      events={snapshot.events}
+                      revision={manifest?.revision ?? 0}
+                      hasAgent={bridge.agentAttached}
+                    />
+                  ) : (
+                    <PresenterChatPanel
+                      messages={snapshot.presenterChat}
+                      activity={activity}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Last Action Result Strip */}
+          {/* Last Action Output Strip */}
           {bridge.lastActionResult && (
             <div className={`bios-toast ${bridge.lastActionResult.ok ? "ok" : "err"}`}>
               <div className="bios-toast-head">
                 <span>
-                  ACTION [{bridge.lastActionResult.action}]{" "}
-                  {bridge.lastActionResult.ok ? "OK" : "FAILED"}
-                  {bridge.lastActionResult.staleRevision ? " (STALE REV)" : ""}
-                  {bridge.lastActionResult.message ? ` :: ${bridge.lastActionResult.message}` : ""}
+                  {bridge.lastActionResult.action} —{" "}
+                  {bridge.lastActionResult.ok ? "completed" : "failed"}
+                  {bridge.lastActionResult.staleRevision ? " (stale revision)" : ""}
+                  {bridge.lastActionResult.message ? `: ${bridge.lastActionResult.message}` : ""}
                 </span>
                 <button className="bios-btn" onClick={bridge.clearActionResult}>
-                  [DISMISS]
+                  Dismiss
                 </button>
               </div>
               {(bridge.lastActionResult.stdout || bridge.lastActionResult.stderr) && (
@@ -453,42 +421,69 @@ export function App() {
             </div>
           )}
 
-          {/* Bottom BIOS Command Bar with Isolated WORKER vs PRESENTER Target Toggle */}
+          {/* Unified Bottom BIOS Command Bar with Quick Popover Toggles for Both Streams */}
           <form
-            className={`bios-promptbar ${promptTarget === "presenter" ? "target-presenter" : "target-worker"}`}
+            className={`bios-dock ${promptTarget === "presenter" ? "mode-presenter" : "mode-worker"}`}
             onSubmit={(e) => {
               e.preventDefault();
               void handleSendPrompt();
             }}
           >
-            <div className="bios-target-switch">
+            <div className="bios-dock-toggles">
               <button
                 type="button"
-                className={`bios-btn ${promptTarget === "worker" ? "active" : ""}`}
-                onClick={() => setPromptTarget("worker")}
-                title="Send task prompt directly to Worker (inbox.jsonl)"
+                className={`bios-dock-tab ${promptTarget === "worker" ? "selected" : ""} ${
+                  drawerTab === "worker" ? "open" : ""
+                }`}
+                onClick={() => {
+                  if (hasScreen) {
+                    toggleDrawer("worker");
+                  } else {
+                    setPromptTarget("worker");
+                    setDrawerTab("closed");
+                  }
+                }}
+                title={
+                  hasScreen
+                    ? "Toggle Worker raw chat stream popover & target Worker"
+                    : "Target Worker"
+                }
               >
-                [TO: WORKER]
+                <span className={workerBusy ? "bios-txt-yellow bios-blink" : "bios-txt-muted"}>
+                  ●
+                </span>
+                <span>Worker</span>
+                {hasScreen && (
+                  <span className="bios-caret">{drawerTab === "worker" ? "▾" : "▴"}</span>
+                )}
               </button>
+
               <button
                 type="button"
-                className={`bios-btn ${promptTarget === "presenter" ? "active-cyan" : ""}`}
-                onClick={() => setPromptTarget("presenter")}
-                title="Chat directly with Presenter about UI/layout only — never interrupts Worker"
+                className={`bios-dock-tab ${promptTarget === "presenter" ? "selected-cyan" : ""} ${
+                  drawerTab === "presenter" ? "open" : ""
+                }`}
+                onClick={() => toggleDrawer("presenter")}
+                title="Toggle isolated Presenter direct chat popover & target Presenter (never interrupts Worker)"
               >
-                [TO: PRESENTER]
+                <span className={presenterBusy ? "bios-txt-cyan bios-blink" : "bios-txt-muted"}>
+                  ●
+                </span>
+                <span>Presenter</span>
+                <span className="bios-caret">{drawerTab === "presenter" ? "▾" : "▴"}</span>
               </button>
             </div>
+
             <textarea
               className="bios-prompt-input"
               rows={1}
               disabled={!isConnected || sendingPrompt}
               placeholder={
                 promptTarget === "presenter"
-                  ? "DIRECT TO PRESENTER (UI demands only — Worker will NOT see or pause for this)..."
+                  ? "Direct to Presenter (UI/layout demands only — Worker won't see this)..."
                   : manifest
-                    ? `WORKER > Send task prompt for "${manifest.title}"...`
-                    : "WORKER > Type your first prompt to start a new Revision 0 app..."
+                    ? `Message Worker for "${manifest.title}"...`
+                    : "Type a prompt to start a new Revision 0 app..."
               }
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
@@ -499,57 +494,24 @@ export function App() {
                 }
               }}
             />
+
             <button
-              className={`bios-btn ${promptTarget === "presenter" ? "bios-btn-cyan" : "bios-btn-primary"}`}
+              className={`bios-btn ${promptTarget === "presenter" ? "bios-btn-cyan" : "bios-btn-accent"}`}
               type="submit"
               disabled={!isConnected || sendingPrompt || !promptText.trim()}
             >
-              {sendingPrompt
-                ? "[SENDING]"
-                : promptTarget === "presenter"
-                  ? "[SEND UI CMD]"
-                  : "[SEND WORKER]"}
+              {sendingPrompt ? "Sending" : "Send"}
             </button>
           </form>
         </main>
-
-        {/* Right Docked Direct Presenter Chat Panel */}
-        {showPresenterChat && snapshot && manifest && (
-          <PresenterChatPanel
-            messages={snapshot.presenterChat}
-            activity={activity}
-            disabled={!isConnected}
-            onSend={async (text) => {
-              await bridge.sendPresenterPrompt(manifest.appId, text);
-            }}
-            onClose={() => setShowPresenterChat(false)}
-          />
-        )}
       </div>
-
-      {/* Bottom Classic BIOS Legend Bar */}
-      <footer className="bios-footer">
-        <span>
-          <strong className="bios-txt-yellow">ENTER</strong> Send
-        </span>
-        <span>
-          <strong className="bios-txt-yellow">SHIFT+ENTER</strong> Newline
-        </span>
-        <span>
-          <strong className="bios-txt-yellow">TO:WORKER</strong> Engineering Task
-        </span>
-        <span>
-          <strong className="bios-txt-cyan">TO:PRESENTER</strong> UI-Only Direct Chat (Isolated)
-        </span>
-        <span className="bios-footer-right">BIOS WRAPPER :: BUILT-IN PRESENTER DESIGN SYSTEM</span>
-      </footer>
 
       {/* Contract Inspector */}
       {showContract && snapshot && (
         <ContractDrawer snapshot={snapshot} onClose={() => setShowContract(false)} />
       )}
 
-      {/* New App BIOS Dialog */}
+      {/* New App Dialog */}
       {showNewModal && (
         <div className="bios-modal-backdrop" onClick={() => setShowNewModal(false)}>
           <form
@@ -559,9 +521,9 @@ export function App() {
           >
             <div className="bios-modal-head">
               <div>
-                <div className="bios-modal-title">CREATE NEW AGENT APP // REV 0</div>
+                <div className="bios-modal-title">New Agent App</div>
                 <div className="bios-modal-sub">
-                  STARTS IN RAW STREAMING MODE UNTIL PRESENTER SHIPS REV 1
+                  Starts at Revision 0 raw stream until Presenter publishes Revision 1
                 </div>
               </div>
               <button
@@ -569,13 +531,13 @@ export function App() {
                 className="bios-btn"
                 onClick={() => setShowNewModal(false)}
               >
-                [X]
+                Close
               </button>
             </div>
 
             <div className="bios-modal-body">
               <div className="bios-field">
-                <label>APP TITLE *</label>
+                <label>App Title *</label>
                 <input
                   className="bios-input"
                   required
@@ -586,7 +548,7 @@ export function App() {
               </div>
 
               <div className="bios-field">
-                <label>WORKSPACE DIRECTORY ON TARGET HOST (OPTIONAL)</label>
+                <label>Workspace Directory on Target Host (optional)</label>
                 <input
                   className="bios-input"
                   placeholder="/path/to/project"
@@ -596,19 +558,19 @@ export function App() {
               </div>
 
               <div className="bios-field">
-                <label>COORDINATION MODE</label>
+                <label>Coordination Mode</label>
                 <select
                   className="bios-input"
                   value={newMode}
                   onChange={(e) => setNewMode(e.target.value as CoordinationMode)}
                 >
-                  <option value="async">ASYNC (PARALLEL WORKER + PRESENTER, LATE-BOUND OPS)</option>
-                  <option value="sync">SYNC (BARRIER-SYNCED PRESENTER AFTER TURNS)</option>
+                  <option value="async">Async (parallel Worker + Presenter)</option>
+                  <option value="sync">Sync (barrier-synced Presenter after turns)</option>
                 </select>
               </div>
 
               <div className="bios-field">
-                <label>INITIAL WORKER PROMPT (OPTIONAL)</label>
+                <label>Initial Worker Prompt (optional)</label>
                 <textarea
                   className="bios-input"
                   rows={3}
@@ -624,14 +586,14 @@ export function App() {
                   className="bios-btn"
                   onClick={() => setShowNewModal(false)}
                 >
-                  [CANCEL]
+                  Cancel
                 </button>
                 <button
                   type="submit"
-                  className="bios-btn bios-btn-primary"
+                  className="bios-btn bios-btn-accent"
                   disabled={creatingApp || !newTitle.trim()}
                 >
-                  {creatingApp ? "[CREATING...]" : "[CREATE APP]"}
+                  {creatingApp ? "Creating..." : "Create App"}
                 </button>
               </div>
             </div>

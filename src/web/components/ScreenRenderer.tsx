@@ -272,12 +272,14 @@ function NodeView({
           : boundObj?.delta;
       const unit = node.unit ?? (typeof boundObj?.unit === "string" ? boundObj.unit : undefined);
       const toneClass = node.tone ? `p-tone-${node.tone}` : "";
+      const displayText = rawVal === undefined || rawVal === null ? "—" : String(rawVal);
+      const isCompact = displayText.length > 10;
 
       return (
         <div className="p-card">
           <div className="p-eyebrow">{node.label}</div>
-          <div className={`p-metric-value ${toneClass}`}>
-            <span>{rawVal === undefined || rawVal === null ? "—" : String(rawVal)}</span>
+          <div className={`p-metric-value ${isCompact ? "compact" : ""} ${toneClass}`}>
+            <span>{displayText}</span>
             {unit && <span className="p-metric-unit">{unit}</span>}
           </div>
           {delta !== undefined && delta !== null && (

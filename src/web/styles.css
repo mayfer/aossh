@@ -1,68 +1,61 @@
 /* ==========================================================================
    AOSSH DUAL VISUAL ARCHITECTURE
-   1. Outer Wrapper (.bios-*): Classic BIOS Setup Utility chrome
-      Cobalt/navy, sharp 0px double/single borders, monospace uppercase labels.
-      Makes the boundary between aossh shell and Presenter UI unmistakable.
-   2. Inner Presenter Canvas (.presenter-canvas, .p-*):
-      Minimalist editorial web design style guide:
-      - Clear groupings of sections & generous whitespace
-      - Professional typography (IBM Plex Sans / Inter + IBM Plex Mono)
-      - Zero rounded corners (except circular status dots & radio inputs)
-      - Consistent layered hierarchy shadows (inset -> section -> card -> modal)
+   1. Outer Wrapper (.bios-*): Minimalist BIOS-inspired chrome
+      - Single compact cobalt top bar + calm navy sidebar + bottom command dock
+      - Flat color-block hierarchy, minimal/no borders, zero square brackets
+      - Two crisp busy indicators (Worker & Presenter) + bottom stream popovers
+   2. Built-in Presenter Components (.presenter-canvas, .p-*):
+      - Minimalist editorial web design, generous whitespace, professional fonts
+      - Zero rounded corners (except 7px circular status dots & radio inputs)
+      - Surface color contrast + consistent elevation shadow ladder (no excess borders)
       - Zero animating hover states
-      - Subtle, desaturated color scheme
+      - Subtle desaturated color scheme
    ========================================================================== */
 
 :root {
-  /* BIOS Wrapper Tokens */
-  --bios-cobalt: #001f7a;
-  --bios-navy: #001247;
-  --bios-navy-deep: #000c30;
-  --bios-panel: #041957;
-  --bios-border: #607ec7;
-  --bios-border-bright: #b8c7eb;
+  /* Minimalist BIOS Wrapper Tokens */
+  --bios-top: #001f7a;
+  --bios-nav: #001247;
+  --bios-deep: #000b2e;
+  --bios-surface: #0a1f5c;
+  --bios-surface-hi: #142f7a;
   --bios-ink: #e8eefc;
-  --bios-muted: #9eb2e0;
+  --bios-muted: #96abd8;
   --bios-yellow: #ffe26a;
   --bios-cyan: #67e8f9;
   --bios-green: #6ee7b7;
   --bios-red: #fca5a5;
-  --bios-amber: #fbbf24;
   --bios-select-bg: #dce5f7;
   --bios-select-ink: #001247;
   --bios-font: "IBM Plex Mono", "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Built-in Presenter Component Style Guide Tokens */
-  --p-canvas: #f3f4f6;
-  --p-section-bg: #fafbfc;
+  /* Built-in Presenter Component Design System */
+  --p-canvas: #eef1f5;
+  --p-section-bg: #f6f8fa;
   --p-card-bg: #ffffff;
-  --p-well-bg: #f6f7f9;
-  --p-border: #d4dae3;
-  --p-border-strong: #9ca8ba;
+  --p-well-bg: #eef1f5;
+  --p-btn-bg: #e5eaf1;
+  --p-rule: rgba(15, 23, 42, 0.08);
   --p-ink: #111827;
   --p-ink-secondary: #4b5563;
   --p-ink-muted: #6b7280;
   --p-accent: #1e3a5f;
   --p-accent-ink: #ffffff;
   --p-success: #1f6f4a;
-  --p-success-bg: #eef7f2;
-  --p-success-border: #b8ddca;
+  --p-success-bg: #e8f5ee;
   --p-warning: #8a5a0a;
-  --p-warning-bg: #fcf7ea;
-  --p-warning-border: #e5cf94;
+  --p-warning-bg: #faf2dd;
   --p-danger: #9b2c2c;
-  --p-danger-bg: #fdf2f2;
-  --p-danger-border: #e6b8b8;
+  --p-danger-bg: #fbeaea;
   --p-info: #1d5b79;
-  --p-info-bg: #eef5f9;
-  --p-info-border: #b8d5e4;
+  --p-info-bg: #e8f3f8;
 
   /* Consistent Bottom-Right Elevation Hierarchy Shadows */
-  --p-shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.06);
-  --p-shadow-section: 0 2px 6px rgba(15, 23, 42, 0.05), 2px 2px 0 rgba(15, 23, 42, 0.05);
-  --p-shadow-card: 0 4px 12px rgba(15, 23, 42, 0.07), 3px 3px 0 rgba(15, 23, 42, 0.07);
-  --p-shadow-control: 2px 2px 0 rgba(15, 23, 42, 0.14);
-  --p-shadow-modal: 0 12px 32px rgba(15, 23, 42, 0.18), 5px 5px 0 rgba(15, 23, 42, 0.10);
+  --p-shadow-inset: inset 0 1px 2px rgba(15, 23, 42, 0.07);
+  --p-shadow-section: 0 2px 6px rgba(15, 23, 42, 0.05), 2px 2px 0 rgba(15, 23, 42, 0.04);
+  --p-shadow-card: 0 4px 12px rgba(15, 23, 42, 0.07), 3px 3px 0 rgba(15, 23, 42, 0.06);
+  --p-shadow-control: 0 1px 3px rgba(15, 23, 42, 0.08), 2px 2px 0 rgba(15, 23, 42, 0.08);
+  --p-shadow-modal: 0 14px 34px rgba(15, 23, 42, 0.18), 5px 5px 0 rgba(15, 23, 42, 0.09);
 
   --p-font-sans: "IBM Plex Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --p-font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -78,7 +71,7 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  background: var(--bios-navy-deep);
+  background: var(--bios-deep);
   color: var(--bios-ink);
   font-size: 14px;
   line-height: 1.5;
@@ -86,7 +79,7 @@ body,
 }
 
 /* ==========================================================================
-   1. BIOS WRAPPER CHROME (.bios-*)
+   1. MINIMALIST BIOS WRAPPER (.bios-*) — Color Blocks Over Borders
    ========================================================================== */
 
 .bios-shell {
@@ -96,7 +89,7 @@ body,
   overflow: hidden;
   font-family: var(--bios-font);
   font-size: 12px;
-  background: var(--bios-navy-deep);
+  background: var(--bios-deep);
   color: var(--bios-ink);
 }
 
@@ -106,12 +99,15 @@ body,
 .bios-shell textarea {
   font-family: inherit;
   border-radius: 0;
+  border: none;
+  transition: none;
 }
 
-.bios-titlebar {
-  background: var(--bios-cobalt);
-  border-bottom: 2px solid var(--bios-border-bright);
-  padding: 6px 14px;
+/* Single Compact Top Bar */
+.bios-topbar {
+  background: var(--bios-top);
+  padding: 6px 12px;
+  min-height: 38px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -119,97 +115,207 @@ body,
   flex-wrap: wrap;
 }
 
-.bios-titlebar-left,
-.bios-titlebar-right {
+.bios-topbar-left,
+.bios-topbar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
   flex-wrap: wrap;
 }
 
 .bios-brand {
   color: var(--bios-yellow);
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
 }
 
-.bios-sep {
-  color: var(--bios-border);
-}
-
-.bios-target {
-  color: #ffffff;
-  font-weight: 600;
-}
-
-.bios-agent-label {
+.bios-host {
   color: var(--bios-muted);
   font-size: 11px;
 }
 
-.bios-conn {
-  font-weight: 700;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
+.bios-divider {
+  color: #4f6bb3;
 }
 
-.bios-conn.ok {
+.bios-app-title {
+  color: #ffffff;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.bios-rev-chip {
+  background: var(--bios-nav);
+  color: var(--bios-cyan);
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* Two Crisp Busy Indicators: Worker & Presenter */
+.bios-status-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bios-agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--bios-nav);
+  color: var(--bios-muted);
+  max-width: 260px;
+}
+
+.bios-agent-pill.busy-worker {
+  background: #473200;
+  color: var(--bios-yellow);
+}
+
+.bios-agent-pill.busy-presenter {
+  background: #043752;
+  color: var(--bios-cyan);
+}
+
+.bios-agent-pill.err {
+  background: #54101a;
+  color: var(--bios-red);
+}
+
+.bios-pill-state {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.bios-pill-detail {
+  font-weight: 400;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.bios-blink {
+  animation: bios-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes bios-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.bios-seg {
+  display: inline-flex;
+  background: var(--bios-deep);
+}
+
+.bios-btn {
+  background: var(--bios-surface);
+  color: var(--bios-ink);
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bios-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bios-btn.active {
+  background: var(--bios-select-bg);
+  color: var(--bios-select-ink);
+}
+
+.bios-btn-accent {
+  background: var(--bios-yellow);
+  color: var(--bios-nav);
+  font-weight: 700;
+}
+
+.bios-btn-cyan {
+  background: var(--bios-cyan);
+  color: var(--bios-deep);
+  font-weight: 700;
+}
+
+.bios-link-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 3px 7px;
+}
+
+.bios-link-badge.ok {
+  background: #053324;
   color: var(--bios-green);
 }
 
-.bios-conn.err {
+.bios-link-badge.err {
+  background: #54101a;
   color: var(--bios-red);
-  background: #4a0e17;
 }
 
-.bios-frame {
+/* Main Split */
+.bios-body {
   flex: 1;
   min-height: 0;
   display: flex;
   overflow: hidden;
 }
 
-/* Sidebar */
+/* Quiet Borderless BIOS Sidebar */
 .bios-sidebar {
-  width: 248px;
+  width: 224px;
   flex-shrink: 0;
-  background: var(--bios-navy);
-  border-right: 2px solid var(--bios-border);
+  background: var(--bios-nav);
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.bios-sidebar-head {
-  padding: 10px;
-  border-bottom: 1px solid var(--bios-border);
+.bios-sidebar-top {
+  padding: 10px 10px 8px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
-.bios-section-label {
-  color: var(--bios-yellow);
-  font-weight: 700;
+.bios-sidebar-label {
+  color: var(--bios-muted);
   font-size: 11px;
-  letter-spacing: 0.06em;
-  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.08em;
 }
 
 .bios-app-list {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 6px;
+  padding: 4px 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .bios-empty-list {
-  padding: 12px 8px;
+  padding: 10px 4px;
   color: var(--bios-muted);
-  line-height: 1.6;
   font-size: 11px;
+  line-height: 1.6;
 }
 
 .bios-app-item {
@@ -217,8 +323,7 @@ body,
   text-align: left;
   background: transparent;
   color: var(--bios-ink);
-  border: 1px solid transparent;
-  padding: 7px 8px;
+  padding: 8px 9px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -228,7 +333,6 @@ body,
 .bios-app-item.active {
   background: var(--bios-select-bg);
   color: var(--bios-select-ink);
-  border-color: #ffffff;
   font-weight: 700;
 }
 
@@ -243,322 +347,149 @@ body,
   display: flex;
   justify-content: space-between;
   font-size: 10px;
-  opacity: 0.82;
-  padding-left: 14px;
+  opacity: 0.78;
 }
 
 .bios-sidebar-foot {
   padding: 8px 10px;
-  border-top: 1px solid var(--bios-border);
+  background: var(--bios-deep);
   font-size: 10px;
   color: var(--bios-muted);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* Main Column */
+/* Center Main Column */
 .bios-main {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
 }
 
-.bios-menubar {
-  background: var(--bios-panel);
-  border-bottom: 1px solid var(--bios-border);
-  padding: 7px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.bios-menubar-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.bios-app-heading {
-  font-weight: 700;
-  color: #ffffff;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bios-menubar-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.bios-group {
-  display: inline-flex;
-  border: 1px solid var(--bios-border);
-}
-
-.bios-group .bios-btn {
-  border: none;
-  border-right: 1px solid var(--bios-border);
-}
-
-.bios-group .bios-btn:last-child {
-  border-right: none;
-}
-
-.bios-btn {
-  background: var(--bios-navy);
-  color: var(--bios-ink);
-  border: 1px solid var(--bios-border);
-  padding: 4px 8px;
+.bios-alert {
+  padding: 7px 14px;
   font-size: 11px;
   font-weight: 600;
-  cursor: pointer;
-  letter-spacing: 0.03em;
 }
 
-.bios-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.bios-btn.active {
-  background: var(--bios-select-bg);
-  color: var(--bios-select-ink);
-}
-
-.bios-btn.active-cyan {
-  background: var(--bios-cyan);
-  color: var(--bios-navy-deep);
-}
-
-.bios-btn-primary {
-  background: var(--bios-yellow);
-  color: var(--bios-navy-deep);
-  border-color: var(--bios-yellow);
-  font-weight: 700;
-}
-
-.bios-btn-cyan {
-  background: var(--bios-cyan);
-  color: var(--bios-navy-deep);
-  border-color: var(--bios-cyan);
-  font-weight: 700;
-}
-
-.bios-btn-full {
-  width: 100%;
-  padding: 6px 8px;
-}
-
-.bios-btn-inline {
-  padding: 1px 6px;
-  font-size: 10px;
-  background: var(--bios-yellow);
-  color: var(--bios-navy-deep);
-  border-color: var(--bios-yellow);
-  flex-shrink: 0;
-}
-
-.bios-tag {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border: 1px solid var(--bios-border);
-  background: var(--bios-navy-deep);
-  color: var(--bios-ink);
-}
-
-.bios-tag.yellow {
-  border-color: var(--bios-yellow);
-  color: var(--bios-yellow);
-}
-
-.bios-tag.cyan {
-  border-color: var(--bios-cyan);
-  color: var(--bios-cyan);
-}
-
-/* Real-Time Busy & UI Freshness Telemetry Bar */
-.bios-telemetry {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1.3fr;
-  background: var(--bios-navy-deep);
-  border-bottom: 2px solid var(--bios-border-bright);
-}
-
-.bios-telem-cell {
-  padding: 6px 10px;
-  border-right: 1px solid var(--bios-border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.bios-telem-cell:last-child {
-  border-right: none;
-}
-
-.bios-telem-cell.idle {
-  background: #021036;
-}
-
-.bios-telem-cell.ok {
-  background: #04241c;
-}
-
-.bios-telem-cell.busy-worker {
-  background: #362500;
-}
-
-.bios-telem-cell.busy-sync,
-.bios-telem-cell.busy-presenter {
-  background: #032c42;
-}
-
-.bios-telem-cell.warn-behind {
-  background: #3d2100;
-}
-
-.bios-telem-cell.err {
-  background: #400d15;
-}
-
-.bios-telem-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.bios-telem-label {
-  color: var(--bios-muted);
-  letter-spacing: 0.06em;
-}
-
-.bios-telem-cell.busy-worker .bios-telem-state,
-.bios-telem-cell.warn-behind .bios-telem-state {
-  color: var(--bios-yellow);
-}
-
-.bios-telem-cell.busy-presenter .bios-telem-state,
-.bios-telem-cell.busy-sync .bios-telem-state {
-  color: var(--bios-cyan);
-}
-
-.bios-telem-cell.ok .bios-telem-state {
-  color: var(--bios-green);
-}
-
-.bios-telem-cell.err .bios-telem-state {
-  color: var(--bios-red);
-}
-
-.bios-telem-detail {
-  font-size: 11px;
-  color: var(--bios-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bios-telem-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.bios-telem-row > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.bios-blink {
-  animation: bios-blink 0.9s steps(2, start) infinite;
-}
-
-@keyframes bios-blink {
-  to {
-    visibility: hidden;
-  }
-}
-
-/* Banners */
-.bios-banner {
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--bios-border);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.bios-banner.err {
+.bios-alert.err {
   background: #5c101b;
   color: #ffe4e6;
 }
 
-.bios-banner.warn {
+.bios-alert.warn {
   background: #4f2f00;
   color: var(--bios-yellow);
 }
 
-/* Embedded Viewport */
-.bios-viewport {
+/* Viewport & Floating/Anchored Bottom Popover Drawer */
+.bios-viewport-wrap {
   flex: 1;
   min-height: 0;
+  position: relative;
   display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+.bios-canvas-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   background: var(--p-canvas);
 }
 
-.bios-viewport.split {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr;
+.bios-raw-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #070f24;
 }
 
-.bios-pane-scroll {
+/* Bottom Stream Popover */
+.bios-popover {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  min-height: 240px;
+  max-height: 85%;
+  background: #071026;
+  box-shadow: 0 -10px 30px rgba(0, 8, 30, 0.45);
+  display: flex;
+  flex-direction: column;
+  z-index: 30;
+}
+
+.bios-popover.expanded {
+  height: 85%;
+}
+
+.bios-popover-head {
+  background: var(--bios-nav);
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bios-popover-tabs {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.bios-popover-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bios-deep);
+  color: var(--bios-muted);
+  cursor: pointer;
+}
+
+.bios-popover-tab.active {
+  background: var(--bios-select-bg);
+  color: var(--bios-select-ink);
+}
+
+.bios-popover-tab.active-cyan {
+  background: var(--bios-cyan);
+  color: var(--bios-deep);
+}
+
+.bios-popover-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.bios-popover-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
 }
 
-.bios-pane-scroll.presenter-host {
-  background: var(--p-canvas);
-}
-
-.bios-pane-scroll.raw-host {
-  background: #0a1020;
-}
-
-.bios-pane-scroll.split-divider {
-  border-left: 2px solid var(--bios-border);
-}
-
-/* Toast */
+/* Action Toast */
 .bios-toast {
-  padding: 7px 12px;
-  border-top: 2px solid var(--bios-border);
-  background: var(--bios-navy);
+  padding: 8px 12px;
+  background: var(--bios-nav);
   font-size: 11px;
 }
 
 .bios-toast.ok {
-  border-top-color: var(--bios-green);
+  background: #062b21;
 }
 
 .bios-toast.err {
-  border-top-color: var(--bios-red);
+  background: #470e18;
 }
 
 .bios-toast-head {
@@ -568,185 +499,71 @@ body,
   gap: 10px;
 }
 
-/* Bottom BIOS Prompt Bar */
-.bios-promptbar {
-  background: var(--bios-panel);
-  border-top: 2px solid var(--bios-border-bright);
+/* Unified Bottom Command Dock */
+.bios-dock {
+  background: var(--bios-nav);
   padding: 8px 10px;
   display: flex;
   align-items: stretch;
   gap: 8px;
 }
 
-.bios-promptbar.target-presenter {
-  background: #04293d;
-  border-top-color: var(--bios-cyan);
+.bios-dock.mode-presenter {
+  background: #042840;
 }
 
-.bios-target-switch {
+.bios-dock-toggles {
   display: inline-flex;
-  border: 1px solid var(--bios-border);
+  gap: 4px;
   flex-shrink: 0;
 }
 
-.bios-target-switch .bios-btn {
-  border: none;
-  border-right: 1px solid var(--bios-border);
+.bios-dock-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bios-deep);
+  color: var(--bios-muted);
+  cursor: pointer;
 }
 
-.bios-target-switch .bios-btn:last-child {
-  border-right: none;
+.bios-dock-tab.selected {
+  background: var(--bios-select-bg);
+  color: var(--bios-select-ink);
+}
+
+.bios-dock-tab.selected-cyan {
+  background: var(--bios-cyan);
+  color: var(--bios-deep);
+}
+
+.bios-caret {
+  font-size: 10px;
+  opacity: 0.75;
 }
 
 .bios-prompt-input {
   flex: 1;
-  background: var(--bios-navy-deep);
+  background: var(--bios-deep);
   color: #ffffff;
-  border: 1px solid var(--bios-border);
-  padding: 7px 10px;
+  padding: 8px 11px;
   font-size: 12px;
   resize: none;
   min-height: 34px;
-  max-height: 120px;
+  max-height: 110px;
   outline: none;
 }
 
 .bios-prompt-input:focus {
-  border-color: var(--bios-yellow);
+  outline: 2px solid var(--bios-yellow);
+  outline-offset: -2px;
 }
 
-.bios-promptbar.target-presenter .bios-prompt-input:focus {
-  border-color: var(--bios-cyan);
-}
-
-/* Direct Presenter Chat Docked Panel */
-.bios-pchat-pane {
-  width: 340px;
-  flex-shrink: 0;
-  background: #02182b;
-  border-left: 2px solid var(--bios-cyan);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.bios-pchat-head {
-  padding: 8px 10px;
-  background: #042c47;
-  border-bottom: 1px solid var(--bios-cyan);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.bios-pchat-title {
-  color: var(--bios-cyan);
-  font-weight: 700;
-  font-size: 12px;
-}
-
-.bios-pchat-sub {
-  color: var(--bios-muted);
-  font-size: 10px;
-}
-
-.bios-pchat-status {
-  padding: 5px 10px;
-  background: #011120;
-  border-bottom: 1px solid var(--bios-border);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
-}
-
-.bios-pchat-messages {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.bios-pchat-empty {
-  border: 1px dashed var(--bios-border);
-  padding: 10px;
-  color: var(--bios-muted);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
-.bios-pchat-empty p {
-  margin: 6px 0 0;
-}
-
-.bios-pchat-msg {
-  padding: 8px 9px;
-  border: 1px solid var(--bios-border);
-  background: #052038;
-  font-size: 12px;
-}
-
-.bios-pchat-msg.user {
-  border-color: var(--bios-yellow);
-  background: #14224a;
-}
-
-.bios-pchat-msg.presenter {
-  border-color: var(--bios-cyan);
-  background: #032538;
-}
-
-.bios-pchat-msg.working {
-  border-style: dashed;
-  border-color: var(--bios-cyan);
-  color: var(--bios-cyan);
-  font-size: 11px;
-}
-
-.bios-pchat-meta {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: var(--bios-muted);
-  margin-bottom: 4px;
-}
-
-.bios-pchat-body {
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: #ffffff;
-}
-
-.bios-pchat-form {
-  padding: 8px 10px;
-  border-top: 1px solid var(--bios-cyan);
-  background: #032138;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* BIOS Footer Legend */
-.bios-footer {
-  background: var(--bios-cobalt);
-  border-top: 1px solid var(--bios-border-bright);
-  padding: 4px 12px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  font-size: 11px;
-  color: var(--bios-ink);
-  flex-wrap: wrap;
-}
-
-.bios-footer-right {
-  margin-left: auto;
-  color: var(--bios-muted);
-  font-size: 10px;
+.bios-dock.mode-presenter .bios-prompt-input:focus {
+  outline-color: var(--bios-cyan);
 }
 
 .bios-txt-yellow {
@@ -762,11 +579,66 @@ body,
   color: var(--bios-muted);
 }
 
-/* BIOS Modals & Inputs */
+/* Presenter Direct Chat Stream inside Popover */
+.pchat-stream {
+  padding: 14px 16px;
+  min-height: 100%;
+  background: #041526;
+}
+
+.pchat-stack {
+  max-width: 920px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pchat-empty {
+  padding: 14px 16px;
+  background: #07223a;
+  color: var(--bios-muted);
+  font-size: 12px;
+}
+
+.pchat-msg {
+  padding: 10px 12px;
+  background: #07233b;
+  font-size: 12px;
+}
+
+.pchat-msg.user {
+  background: #102454;
+}
+
+.pchat-msg.presenter {
+  background: #052c45;
+}
+
+.pchat-msg.working {
+  background: #06253b;
+  color: var(--bios-cyan);
+}
+
+.pchat-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--bios-muted);
+  margin-bottom: 4px;
+}
+
+.pchat-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #ffffff;
+}
+
+/* BIOS Modals (flat color hierarchy + crisp drop shadow, zero border noise) */
 .bios-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 8, 30, 0.78);
+  background: rgba(0, 8, 28, 0.72);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -776,23 +648,21 @@ body,
 
 .bios-modal {
   width: 100%;
-  max-width: 560px;
+  max-width: 540px;
   max-height: 88vh;
-  background: var(--bios-navy);
-  border: 2px solid var(--bios-border-bright);
-  box-shadow: 8px 8px 0 rgba(0, 0, 0, 0.55);
+  background: var(--bios-nav);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 6px 6px 0 rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
 }
 
 .bios-modal.wide {
-  max-width: 820px;
+  max-width: 800px;
 }
 
 .bios-modal-head {
-  padding: 10px 14px;
-  background: var(--bios-cobalt);
-  border-bottom: 2px solid var(--bios-border-bright);
+  padding: 12px 16px;
+  background: var(--bios-top);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -802,7 +672,7 @@ body,
 .bios-modal-title {
   color: var(--bios-yellow);
   font-weight: 700;
-  letter-spacing: 0.04em;
+  font-size: 13px;
 }
 
 .bios-modal-sub {
@@ -812,7 +682,7 @@ body,
 }
 
 .bios-modal-body {
-  padding: 14px;
+  padding: 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -820,9 +690,8 @@ body,
 }
 
 .bios-box {
-  border: 1px solid var(--bios-border);
-  background: var(--bios-navy-deep);
-  padding: 10px 12px;
+  background: var(--bios-deep);
+  padding: 11px 13px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -838,20 +707,15 @@ body,
 .bios-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .bios-list-row {
-  border-top: 1px solid rgba(96, 126, 199, 0.35);
-  padding-top: 6px;
+  background: #05153d;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 3px;
-}
-
-.bios-list-row:first-child {
-  border-top: none;
-  padding-top: 0;
 }
 
 .bios-list-row-top {
@@ -859,6 +723,19 @@ body,
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.bios-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  background: var(--bios-surface);
+  color: var(--bios-ink);
+}
+
+.bios-tag.cyan {
+  background: #043752;
+  color: var(--bios-cyan);
 }
 
 .bios-field {
@@ -870,21 +747,21 @@ body,
 .bios-field label {
   color: var(--bios-yellow);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .bios-input {
   width: 100%;
-  background: var(--bios-navy-deep);
+  background: var(--bios-deep);
   color: #ffffff;
-  border: 1px solid var(--bios-border);
-  padding: 7px 9px;
+  padding: 8px 10px;
   font-size: 12px;
   outline: none;
 }
 
 .bios-input:focus {
-  border-color: var(--bios-yellow);
+  outline: 2px solid var(--bios-yellow);
+  outline-offset: -2px;
 }
 
 .bios-modal-actions {
@@ -896,9 +773,8 @@ body,
 
 .bios-pre {
   margin: 6px 0 0;
-  padding: 8px 10px;
-  background: #00071c;
-  border: 1px solid var(--bios-border);
+  padding: 9px 11px;
+  background: #000617;
   color: #dbeafe;
   font-size: 11px;
   overflow-x: auto;
@@ -908,11 +784,11 @@ body,
 }
 
 /* ==========================================================================
-   2. RAW STREAM VIEW (REV 0 / SPLIT / RAW)
+   2. RAW WORKER STREAM (Rev 0 & Bottom Popover)
    ========================================================================== */
 
 .raw-stream-canvas {
-  padding: 18px 20px;
+  padding: 16px 18px;
   font-family: var(--bios-font);
   font-size: 12px;
   color: #dbe7ff;
@@ -928,9 +804,8 @@ body,
 }
 
 .raw-empty {
-  border: 1px solid var(--bios-border);
-  background: #061433;
-  padding: 28px 24px;
+  background: #0c1a3d;
+  padding: 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -939,7 +814,7 @@ body,
 .raw-empty-badge {
   color: var(--bios-yellow);
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   font-size: 11px;
 }
 
@@ -952,14 +827,14 @@ body,
 .raw-empty p {
   margin: 0;
   color: var(--bios-muted);
-  max-width: 640px;
+  max-width: 600px;
 }
 
 .raw-empty-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .raw-empty-note {
@@ -968,48 +843,39 @@ body,
 }
 
 .raw-entry {
-  border: 1px solid #2b3f6b;
-  background: #0d162b;
-  padding: 9px 12px;
+  background: #0e1933;
+  padding: 10px 12px;
 }
 
 .raw-entry.user {
-  border-color: var(--bios-yellow);
-  background: #132145;
+  background: #142754;
 }
 
 .raw-entry.reasoning {
-  border-color: #5b4c8c;
-  background: #14122b;
+  background: #161430;
   color: #dcd4ff;
 }
 
 .raw-entry.assistant {
-  border-color: #466094;
-  background: #101b33;
+  background: #101e3d;
 }
 
 .raw-entry.command {
   padding: 0;
-  border-color: #3f5785;
-  background: #060b16;
+  background: #050a16;
 }
 
 .raw-entry.fallback {
-  border-color: var(--bios-amber);
-  background: #2b1a02;
+  background: #301f02;
 }
 
 .raw-entry.presenter {
-  border-color: var(--bios-cyan);
-  background: #052236;
+  background: #06253b;
 }
 
 .raw-entry.meta,
 .raw-entry.system {
-  border-style: dashed;
-  border-color: #2c3e63;
-  background: transparent;
+  background: #0a1326;
   color: var(--bios-muted);
   font-size: 11px;
 }
@@ -1025,11 +891,7 @@ body,
   margin-bottom: 5px;
 }
 
-.raw-entry-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
+.raw-entry-text,
 .raw-mono-line {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1037,8 +899,7 @@ body,
 
 .raw-cmd-head {
   padding: 6px 10px;
-  background: #0f1b33;
-  border-bottom: 1px solid #2d426e;
+  background: #0f1d3a;
   display: flex;
   justify-content: space-between;
   gap: 10px;
@@ -1063,7 +924,7 @@ body,
 .raw-cmd-body {
   margin: 0;
   padding: 9px 10px;
-  max-height: 260px;
+  max-height: 240px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1076,8 +937,8 @@ body,
 
 /* ==========================================================================
    3. BUILT-IN PRESENTER COMPONENT DESIGN SYSTEM (.presenter-canvas, .p-*)
-      Minimalist web design · Sharp 0px corners · Consistent elevation shadows
-      Zero hover animations · Generous whitespace · Subtle color palette
+      Minimalist web design · Zero rounded corners · Surface + Shadow hierarchy
+      Borderless by default · Zero animating hover states · Subtle color scheme
    ========================================================================== */
 
 .presenter-canvas {
@@ -1086,7 +947,7 @@ body,
   font-family: var(--p-font-sans);
   font-size: 14px;
   line-height: 1.55;
-  padding: 28px 32px 44px;
+  padding: 30px 36px 48px;
   min-height: 100%;
 }
 
@@ -1097,6 +958,7 @@ body,
   font-family: inherit;
   font-size: inherit;
   border-radius: 0;
+  border: none;
   transition: none;
 }
 
@@ -1109,8 +971,6 @@ body,
 }
 
 .p-doc-header {
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--p-border);
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1118,7 +978,7 @@ body,
 
 .p-doc-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.025em;
   color: var(--p-ink);
@@ -1161,17 +1021,15 @@ body,
   flex: 1 1 240px;
 }
 
-/* Section Grouping (Elevation Level 1) */
+/* Section Grouping (Elevation Level 1 — No outer border; bg + shadow define group) */
 .p-section {
   background: var(--p-section-bg);
-  border: 1px solid var(--p-border);
   box-shadow: var(--p-shadow-section);
 }
 
 .p-section-head {
-  padding: 16px 22px;
-  border-bottom: 1px solid var(--p-border);
-  background: #f6f8fa;
+  padding: 16px 22px 12px;
+  background: #f0f3f7;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1197,15 +1055,15 @@ body,
   gap: 18px;
 }
 
-/* Content Card (Elevation Level 2) */
+/* Content Card (Elevation Level 2 — Pure white on paper canvas + crisp shadow, NO border) */
 .p-card {
   background: var(--p-card-bg);
-  border: 1px solid var(--p-border);
   box-shadow: var(--p-shadow-card);
-  padding: 18px 20px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .p-card-header {
@@ -1237,47 +1095,42 @@ body,
   color: var(--p-ink-muted);
 }
 
-/* Tags (Sharp 0px corners, subtle semantic tint) */
+/* Borderless Tags (Subtle tint only) */
 .p-tag {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   font-size: 11px;
   font-weight: 600;
   font-family: var(--p-font-mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  border: 1px solid var(--p-border);
   background: var(--p-well-bg);
   color: var(--p-ink-secondary);
 }
 
 .p-tag-success {
   background: var(--p-success-bg);
-  border-color: var(--p-success-border);
   color: var(--p-success);
 }
 
 .p-tag-warning {
   background: var(--p-warning-bg);
-  border-color: var(--p-warning-border);
   color: var(--p-warning);
 }
 
 .p-tag-danger {
   background: var(--p-danger-bg);
-  border-color: var(--p-danger-border);
   color: var(--p-danger);
 }
 
 .p-tag-info {
   background: var(--p-info-bg);
-  border-color: var(--p-info-border);
   color: var(--p-info);
 }
 
-/* Only circular indicator dots use border-radius */
+/* Circular status dot (only exception to 0px corners) */
 .p-dot {
   width: 7px;
   height: 7px;
@@ -1286,7 +1139,7 @@ body,
   display: inline-block;
 }
 
-/* Metrics */
+/* Metrics (handles both big numbers and long strings/URLs cleanly without clipping!) */
 .p-metric-value {
   font-size: 28px;
   font-weight: 600;
@@ -1295,8 +1148,19 @@ body,
   color: var(--p-ink);
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 6px;
-  line-height: 1.15;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.p-metric-value.compact {
+  font-family: var(--p-font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
 }
 
 .p-metric-value.p-tone-success {
@@ -1336,7 +1200,6 @@ body,
 .p-progress-track {
   height: 8px;
   background: var(--p-well-bg);
-  border: 1px solid var(--p-border);
   box-shadow: var(--p-shadow-inset);
 }
 
@@ -1363,7 +1226,7 @@ body,
   color: var(--p-ink-muted);
 }
 
-/* Tabs */
+/* Tabs (Clean flat tabs, active accent bar, zero boxy 3-sided borders) */
 .p-tabs-wrap {
   display: flex;
   flex-direction: column;
@@ -1373,15 +1236,14 @@ body,
 .p-tabs-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0;
-  border-bottom: 1px solid var(--p-border-strong);
+  gap: 4px;
+  background: #e5e9f0;
+  padding: 4px;
 }
 
 .p-tab-btn {
   background: transparent;
-  border: 1px solid transparent;
-  border-bottom: none;
-  padding: 10px 18px;
+  padding: 8px 16px;
   font-size: 13px;
   font-weight: 500;
   color: var(--p-ink-secondary);
@@ -1389,16 +1251,13 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: -1px;
 }
 
 .p-tab-btn.active {
   background: var(--p-card-bg);
   color: var(--p-ink);
   font-weight: 600;
-  border-color: var(--p-border-strong);
-  border-top: 2px solid var(--p-accent);
-  border-bottom: 1px solid var(--p-card-bg);
+  box-shadow: var(--p-shadow-control);
 }
 
 .p-tabs-panel {
@@ -1407,18 +1266,17 @@ body,
   gap: 18px;
 }
 
-/* Buttons (Static — ZERO hover animations!) */
+/* Borderless Buttons (Background + Elevation Shadow, ZERO hover animations) */
 .p-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 15px;
+  padding: 9px 16px;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  border: 1px solid var(--p-border-strong);
-  background: var(--p-card-bg);
+  background: var(--p-btn-bg);
   color: var(--p-ink);
   box-shadow: var(--p-shadow-control);
 }
@@ -1435,31 +1293,27 @@ body,
 }
 
 .p-btn-sm {
-  padding: 5px 10px;
+  padding: 5px 11px;
   font-size: 12px;
 }
 
 .p-btn-primary {
   background: var(--p-accent);
-  border-color: var(--p-accent);
   color: var(--p-accent-ink);
 }
 
 .p-btn-danger {
   background: var(--p-danger-bg);
-  border-color: var(--p-danger-border);
   color: var(--p-danger);
 }
 
 .p-btn-success {
   background: var(--p-success-bg);
-  border-color: var(--p-success-border);
   color: var(--p-success);
 }
 
 .p-btn-warning {
   background: var(--p-warning-bg);
-  border-color: var(--p-warning-border);
   color: var(--p-warning);
 }
 
@@ -1469,19 +1323,19 @@ body,
   gap: 10px;
 }
 
-/* Checklist */
+/* Checklist (Clean surface rows, no heavy borders) */
 .p-checklist {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--p-border);
+  gap: 6px;
 }
 
 .p-checklist-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 11px 4px;
-  border-bottom: 1px solid var(--p-border);
+  padding: 11px 12px;
+  background: var(--p-section-bg);
 }
 
 .p-checklist-row.interactive {
@@ -1491,8 +1345,8 @@ body,
 .p-check-box {
   width: 17px;
   height: 17px;
-  border: 1.5px solid var(--p-border-strong);
   background: var(--p-card-bg);
+  box-shadow: var(--p-shadow-inset);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1504,8 +1358,8 @@ body,
 
 .p-check-box.done {
   background: var(--p-success-bg);
-  border-color: var(--p-success);
   color: var(--p-success);
+  box-shadow: none;
 }
 
 .p-checklist-content {
@@ -1537,7 +1391,7 @@ body,
   margin-top: 2px;
 }
 
-/* Table */
+/* Table (Quiet alternating/subtle hairlines, no outer cage) */
 .p-table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -1556,16 +1410,18 @@ body,
   letter-spacing: 0.05em;
   color: var(--p-ink-muted);
   background: var(--p-well-bg);
-  padding: 9px 12px;
-  border-top: 1px solid var(--p-border);
-  border-bottom: 1px solid var(--p-border-strong);
+  padding: 10px 12px;
 }
 
 .p-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--p-border);
+  padding: 11px 12px;
+  border-bottom: 1px solid var(--p-rule);
   vertical-align: middle;
   color: var(--p-ink);
+}
+
+.p-table tr:last-child td {
+  border-bottom: none;
 }
 
 .p-cell-code {
@@ -1584,7 +1440,7 @@ body,
   gap: 8px;
 }
 
-/* Forms */
+/* Forms (Recessed flat wells with inset shadow, zero resting border) */
 .p-form {
   gap: 16px;
 }
@@ -1612,18 +1468,17 @@ body,
   width: 100%;
   background: var(--p-well-bg);
   color: var(--p-ink);
-  border: 1px solid var(--p-border-strong);
   box-shadow: var(--p-shadow-inset);
-  padding: 9px 11px;
+  padding: 10px 12px;
   outline: none;
 }
 
 .p-input:focus,
 .p-select:focus,
 .p-textarea:focus {
-  background: var(--p-card-bg);
-  border-color: var(--p-accent);
-  outline: 1px solid var(--p-accent);
+  background: #ffffff;
+  outline: 2px solid var(--p-accent);
+  outline-offset: -2px;
 }
 
 .p-textarea {
@@ -1646,9 +1501,8 @@ body,
 }
 
 .p-form-error {
-  padding: 8px 10px;
+  padding: 9px 11px;
   background: var(--p-danger-bg);
-  border: 1px solid var(--p-danger-border);
   color: var(--p-danger);
   font-size: 12px;
 }
@@ -1660,9 +1514,8 @@ body,
 /* Log Well */
 .p-log-box {
   background: var(--p-well-bg);
-  border: 1px solid var(--p-border);
   box-shadow: var(--p-shadow-inset);
-  padding: 12px 14px;
+  padding: 13px 15px;
   font-family: var(--p-font-mono);
   font-size: 12px;
   line-height: 1.55;
@@ -1673,11 +1526,11 @@ body,
   word-break: break-word;
 }
 
-/* Confirm Modal inside Presenter Canvas (Elevation Level 3) */
+/* Confirm Modal (Elevation Level 3) */
 .p-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(17, 24, 39, 0.48);
+  background: rgba(17, 24, 39, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1689,9 +1542,8 @@ body,
   width: 100%;
   max-width: 440px;
   background: var(--p-card-bg);
-  border: 1px solid var(--p-border-strong);
   box-shadow: var(--p-shadow-modal);
-  padding: 22px 24px;
+  padding: 24px 26px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1704,7 +1556,7 @@ body,
   padding-top: 4px;
 }
 
-/* Markdown Body (adapts cleanly to both Presenter Canvas and Raw Stream) */
+/* Markdown Body */
 .md-body h1,
 .md-body h2,
 .md-body h3,
@@ -1724,31 +1576,28 @@ body,
 .md-body code {
   font-family: var(--p-font-mono);
   font-size: 12px;
-  padding: 1px 5px;
-  border: 1px solid currentColor;
-  opacity: 0.9;
+  padding: 2px 5px;
 }
 .presenter-canvas .md-body code {
   background: var(--p-well-bg);
-  border-color: var(--p-border);
   color: var(--p-accent);
-  opacity: 1;
 }
 .presenter-canvas .md-body pre {
   background: var(--p-well-bg);
-  border: 1px solid var(--p-border);
   box-shadow: var(--p-shadow-inset);
   padding: 12px 14px;
   overflow-x: auto;
 }
+.raw-stream-canvas .md-body code {
+  background: #060b16;
+  color: var(--bios-cyan);
+}
 .raw-stream-canvas .md-body pre {
   background: #060b16;
-  border: 1px solid #2d426e;
   padding: 10px 12px;
   overflow-x: auto;
 }
 .md-body pre code {
-  border: none;
   background: transparent;
   padding: 0;
 }
@@ -1764,25 +1613,11 @@ body,
   .bios-sidebar {
     display: none;
   }
-  .bios-telemetry {
-    grid-template-columns: 1fr;
-  }
-  .bios-telem-cell {
-    border-right: none;
-    border-bottom: 1px solid var(--bios-border);
-  }
-  .bios-viewport.split {
-    grid-template-columns: 1fr;
+  .bios-pill-detail {
+    display: none;
   }
   .p-grid.cols-3,
   .p-grid.cols-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .bios-pchat-pane {
-    position: fixed;
-    right: 0;
-    top: 34px;
-    bottom: 24px;
-    z-index: 55;
   }
 }

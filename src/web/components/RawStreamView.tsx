@@ -276,24 +276,23 @@ export function RawStreamView({
       <div className="raw-stream-stack">
         {!hasNonSystem && revision === 0 && (
           <div className="raw-empty">
-            <div className="raw-empty-badge">REVISION 0 // RAW WORKER STREAM CONSOLE</div>
-            <h3>Waiting for Initial Prompt</h3>
+            <div className="raw-empty-badge">REVISION 0 · RAW WORKER STREAM</div>
+            <h3>Start with a prompt</h3>
             <p>
-              No Presenter GUI has been built yet. Every Worker reasoning token, remote command,
-              stdout/stderr line, and reply streams here verbatim. As soon as the Presenter
-              publishes Revision 1, the workspace renders above in its tailored minimalist GUI.
+              Every Worker thought, remote command, stdout/stderr line, and reply streams here live
+              before the Presenter builds Revision 1.
             </p>
             {onQuickPrompt && (
               <div className="raw-empty-actions">
                 <button
-                  className="bios-btn bios-btn-primary"
+                  className="bios-btn bios-btn-accent"
                   onClick={() =>
                     onQuickPrompt(
                       "Inspect this workspace, check project health, and set up a live dashboard",
                     )
                   }
                 >
-                  [INSPECT WORKSPACE &amp; BUILD COCKPIT]
+                  Inspect workspace &amp; build cockpit
                 </button>
                 <button
                   className="bios-btn"
@@ -303,7 +302,7 @@ export function RawStreamView({
                     )
                   }
                 >
-                  [AUDIT &amp; ASK PRIORITIES VIA FORM]
+                  Audit &amp; ask priorities via form
                 </button>
               </div>
             )}

@@ -15,15 +15,15 @@ export function ContractDrawer({ snapshot, onClose }: ContractDrawerProps) {
         <div className="bios-modal-head">
           <div>
             <div className="bios-modal-title">
-              PRESENTER CONTRACT INSPECTOR // REV {manifest.revision}
+              Presenter Contract · Rev {manifest.revision}
             </div>
             <div className="bios-modal-sub">
-              MODE={manifest.mode.toUpperCase()} · APP={manifest.appId}
-              {manifest.workspaceCwd ? ` · CWD=${manifest.workspaceCwd}` : ""}
+              {manifest.mode.toUpperCase()} · {manifest.appId}
+              {manifest.workspaceCwd ? ` · ${manifest.workspaceCwd}` : ""}
             </div>
           </div>
           <button className="bios-btn" onClick={onClose}>
-            [ESC / CLOSE]
+            Close
           </button>
         </div>
 
