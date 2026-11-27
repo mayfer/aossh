@@ -279,6 +279,37 @@ export class DemoAgentRunner {
     }
 
     if (item.kind === "form_submit") {
+      if (item.action === "targeted_responses") {
+        const payload = (item.payload ?? {}) as {
+          responses?: Array<{ id: string; aspect: string; title: string; choiceLabel?: string; note?: string }>;
+          note?: string;
+        };
+        const list = payload.responses ?? [];
+        await this.streamReasoning(
+          `Received ${list.length} targeted multi-aspect responses in one batch. Applying each decision/instruction surgically.`,
+        );
+        for (const r of list) {
+          await this.dispatcher.call(this.options.appId, {
+            op: "append_activity",
+            args: {
+              line: `[${r.aspect}] ${r.title}: ${r.choiceLabel ?? ""}${r.note ? ` (${r.note})` : ""}`,
+            },
+            expectedRevision: this.workerSeenRev,
+          });
+        }
+        await this.streamText(
+          `Applied all **${list.length}** targeted responses:\n` +
+            list
+              .map(
+                (r, idx) =>
+                  `${idx + 1}. **${r.title}** (${r.aspect}) — ${r.choiceLabel ?? "noted"}${r.note ? ` · _${r.note}_` : ""}`,
+              )
+              .join("\n") +
+            (payload.note ? `\n\nAlso noted: ${payload.note}` : ""),
+        );
+        return;
+      }
+
       await this.streamReasoning(
         `Received structured feedback from GUI form "${item.action}": ${JSON.stringify(item.payload)}. Applying user preferences and updating dashboard state.`,
       );
@@ -495,26 +526,11 @@ export class DemoAgentRunner {
 
     const screen: Screen = {
       schemaVersion: 1,
-      title: "Workspace Cockpit",
-      subtitle: "Live status, checks, and quick steering",
-      stateKeys: ["overview", "checks", "activity"],
+      title: "Workspace Check",
+      subtitle: "Rev 1 — 2 earned surfaces added progressively beside chat",
+      stateKeys: ["overview", "brief", "checks", "activity"],
       components: [
-        {
-          type: "grid",
-          columns: 2,
-          children: [
-            { type: "status", label: "Task Status", data: "overview.status" },
-            { type: "progress", label: "Readiness Progress", data: "overview.progress" },
-          ],
-        },
-        {
-          type: "action_bar",
-          label: "Quick Remote Commands",
-          actions: [
-            { label: "Run Host Check", action: "run_host_check", tone: "primary" },
-            { label: "List Top Files", action: "list_top_files", tone: "secondary" },
-          ],
-        },
+        { type: "brief", label: "5-Second Brief", data: "brief" },
         {
           type: "checklist",
           label: "Verification Checks",
@@ -522,10 +538,12 @@ export class DemoAgentRunner {
           toggleAction: "toggle_check",
         },
         {
-          type: "log",
-          label: "Activity Feed",
-          data: "activity.lines",
-          maxLines: 80,
+          type: "action_bar",
+          label: "Verified Host Probes",
+          actions: [
+            { label: "Run Host Check", action: "run_host_check", tone: "primary" },
+            { label: "List Top Files", action: "list_top_files", tone: "secondary" },
+          ],
         },
       ],
     };
@@ -611,6 +629,15 @@ export class DemoAgentRunner {
       screen,
       contract,
       initialState: {
+        brief: {
+          headline: "POSIX workspace verified; running remaining checks.",
+          status: "running",
+          bullets: [
+            { tag: "ENV", tone: "success", text: "Zero-install POSIX /bin/sh ready on target host." },
+            { tag: "SCAN", tone: "info", text: note },
+          ],
+          nextStep: "Finish remaining checks and surface any risks or open choices.",
+        },
         overview: {
           status: { state: "running", detail: "Inspecting workspace & running initial checks" },
           progress: { current: 1, total: 4, status: "running", detail: "1 / 4 checks completed" },
@@ -663,129 +690,47 @@ ls -1A | head -n 20
 
     const screen: Screen = {
       schemaVersion: 1,
-      title: "Adaptive Project Cockpit",
-      subtitle: "Rev 2 — tabbed controls, live metrics, diagnostics table, and steering form",
-      stateKeys: ["overview", "stages_v2", "metrics", "services", "activity", "brief"],
+      title: "Asymmetric Attention Board",
+      subtitle: "Rev 2 — critical risks, 1-click decisions, blast radius & verified probes",
+      stateKeys: ["risks", "decisions", "impact", "overview", "stages_v2", "metrics", "activity", "brief"],
       components: [
         {
-          type: "grid",
-          columns: 4,
-          children: [
-            { type: "status", label: "Agent Status", data: "overview.status" },
-            {
-              type: "metric",
-              label: "Stages Done",
-              value: { $bind: "overview.progress.current", fallback: 0 },
-              unit: "/ 4",
-              tone: "success",
-            },
-            {
-              type: "metric",
-              label: "Active Revision",
-              value: { $bind: "metrics.revision", fallback: 2 },
-              delta: "hot-swapped",
-              trend: "up",
-              tone: "info",
-            },
-            {
-              type: "metric",
-              label: "Diagnostics Runs",
-              value: { $bind: "metrics.diagRuns", fallback: 1 },
-              tone: "primary",
-            },
+          type: "triage_list",
+          label: "Security & Spec Alerts",
+          category: "security",
+          data: "risks.items",
+        },
+        {
+          type: "decision_list",
+          label: "Decisions Needed",
+          data: "decisions.items",
+        },
+        {
+          type: "blast_radius",
+          label: "Blast Radius & Impact",
+          data: "impact",
+        },
+        {
+          type: "action_bar",
+          label: "Verified Remote Probes",
+          actions: [
+            { label: "Run Live Diagnostics", action: "run_diagnostics", tone: "primary" },
+            { label: "Check Disk & Memory", action: "check_resources", tone: "secondary" },
           ],
         },
-        { type: "progress", label: "Overall Pipeline Progress", data: "overview.progress" },
         {
-          type: "tabs",
-          defaultTab: "control",
-          tabs: [
+          type: "section",
+          title: "Pipeline Stages & Activity",
+          collapsible: true,
+          defaultCollapsed: true,
+          children: [
             {
-              id: "control",
-              label: "Control & Stages",
-              children: [
-                {
-                  type: "action_bar",
-                  label: "Remote Operations (over SSH / POSIX sh)",
-                  actions: [
-                    { label: "Run Live Diagnostics", action: "run_diagnostics", tone: "primary" },
-                    { label: "Check Disk & Memory", action: "check_resources", tone: "secondary" },
-                    {
-                      label: "Request Worker Summary",
-                      action: "request_summary",
-                      tone: "secondary",
-                      payload: { request: "Summarize current workspace health and next steps" },
-                    },
-                  ],
-                },
-                {
-                  type: "checklist",
-                  label: "Pipeline Stages (Interactive)",
-                  data: "stages_v2.items",
-                  toggleAction: "toggle_stage",
-                },
-                { type: "log", label: "Live Activity Log", data: "activity.lines", maxLines: 120 },
-              ],
+              type: "checklist",
+              label: "Pipeline Stages",
+              data: "stages_v2.items",
+              toggleAction: "toggle_stage",
             },
-            {
-              id: "feedback",
-              label: "Feedback & Steering Form",
-              children: [
-                {
-                  type: "form",
-                  label: "Steer the Worker Directly",
-                  description:
-                    "Submits structured choices directly to inbox.jsonl so the Worker adapts without free-form back-and-forth.",
-                  action: "submit_direction",
-                  submitLabel: "Send Preferences to Worker",
-                  fields: [
-                    {
-                      name: "focus",
-                      label: "Next Priority Focus",
-                      type: "select",
-                      required: true,
-                      defaultValue: "reliability",
-                      options: [
-                        { label: "Reliability & Edge Cases", value: "reliability" },
-                        { label: "Speed & Latency", value: "speed" },
-                        { label: "Feature Expansion", value: "features" },
-                        { label: "Security Audit", value: "security" },
-                      ],
-                    },
-                    {
-                      name: "autoChecks",
-                      label: "Run verification checks automatically after each change",
-                      type: "checkbox",
-                      defaultValue: true,
-                    },
-                    {
-                      name: "notes",
-                      label: "Extra Notes for Worker",
-                      type: "textarea",
-                      placeholder: "Any constraints, target endpoints, or specific goals...",
-                    },
-                  ],
-                },
-              ],
-            },
-            {
-              id: "services",
-              label: "Host Probes & Brief",
-              children: [
-                {
-                  type: "table",
-                  label: "Host Checks & Targets",
-                  data: "services.rows",
-                  columns: [
-                    { key: "name", label: "Target", kind: "code" },
-                    { key: "status", label: "Status", kind: "badge" },
-                    { key: "detail", label: "Detail", kind: "text" },
-                  ],
-                  rowActions: [{ label: "Probe", action: "probe_target", tone: "secondary" }],
-                },
-                { type: "markdown", label: "Architecture Notes", data: "brief.markdown" },
-              ],
-            },
+            { type: "log", label: "Activity Log", data: "activity.lines", maxLines: 120 },
           ],
         },
       ],
@@ -882,30 +827,103 @@ ls -1A | head -n 20
       screen,
       contract,
       initialState: {
-        stages_v2: { items: prevChecks },
-        metrics: { revision: 2, diagRuns: 1 },
-        services: {
-          rows: [
-            { id: "posix", name: "/bin/sh", status: "ready", detail: "POSIX shell verified" },
-            { id: "state", name: "state/*.json", status: "atomic", detail: "tmp+mv atomic swaps" },
-            { id: "contract", name: "revisions/0002", status: "active", detail: "Late-bound ops + fallback" },
+        risks: {
+          items: [
+            {
+              id: "sec-ws",
+              title: "Verify TLS enforcement on external endpoints",
+              severity: "critical",
+              summary: "Any non-loopback listener should require token auth and avoid plaintext ws:// on https:// pages.",
+              detail: "Check reverse proxy headers (`X-Forwarded-Proto`) and ensure WebSocket upgrades derive `wss://` automatically.",
+              tags: ["security", "tls"],
+              status: "open",
+              quickReplies: [
+                { label: "Audit & enforce now", value: "enforce_now", tone: "danger" },
+                { label: "Accept for local dev", value: "accept_local" },
+              ],
+            },
+            {
+              id: "spec-alias",
+              title: "Contract evolved rev 1 -> rev 2 via op aliasing",
+              severity: "medium",
+              summary: "Renamed `set_progress` -> `update_progress` (aliased) and replaced `upsert_check` -> `record_stage`.",
+              tags: ["spec", "contract"],
+              status: "open",
+              quickReplies: [
+                { label: "Looks good", value: "approve", tone: "success" },
+                { label: "Keep legacy name", value: "keep_legacy" },
+              ],
+            },
           ],
         },
+        decisions: {
+          items: [
+            {
+              id: "dec-focus",
+              question: "Where should the Worker focus next?",
+              context: "Choose the next milestone so the Worker doesn't spend cycles on lower-priority cleanup.",
+              urgency: "recommended",
+              recommendation: "reliability",
+              options: [
+                { value: "reliability", label: "Reliability & Edge Cases", hint: "Harden reconnect & error paths" },
+                { value: "speed", label: "Speed & Latency", hint: "Minimize SSH roundtrips" },
+                { value: "security", label: "Security Audit", hint: "Verify auth & shell quoting" },
+              ],
+              allowNote: true,
+              resolved: false,
+            },
+            {
+              id: "dec-checks",
+              question: "Auto-run verification tests after every edit?",
+              context: "Slower per turn, but catches regressions immediately.",
+              urgency: "optional",
+              recommendation: "yes",
+              options: [
+                { value: "yes", label: "Yes — verify every change" },
+                { value: "manual", label: "Manual only when I ask" },
+              ],
+              allowNote: true,
+              resolved: false,
+            },
+          ],
+        },
+        impact: {
+          summary: "Cross-cutting surfaces touched during discovery & contract evolution.",
+          entries: [
+            {
+              id: "br-state",
+              area: "state/*.json",
+              impact: "high",
+              change: "Switched stage tracking from rev 1 `checks` to versioned `stages_v2`.",
+              affects: ["OpDispatcher", "Checklist UI", "MCP ui_* tools"],
+              verified: true,
+            },
+            {
+              id: "br-shell",
+              area: "revisions/0002/actions/*.sh",
+              impact: "medium",
+              change: "Added read-only POSIX diagnostic & resource probes.",
+              affects: ["Remote SSH target"],
+              verified: true,
+            },
+          ],
+        },
+        stages_v2: { items: prevChecks },
+        metrics: { revision: 2, diagRuns: 1 },
         activity: {
           lines: [
             ...prevActivity,
-            "[presenter] Hot-swapped to revision 2 (new tabs, metrics, form, and stages_v2).",
+            "[presenter] Progressively surfaced Security Alerts, Decisions, and Blast Radius (rev 2).",
           ],
         },
         brief: {
-          markdown: [
-            "### Powered by the Pi Dual-Agent Meta-Harness",
-            "",
-            "- **Immutable revisions:** Every layout (`screen.json`) + `contract.json` + scripts lives in `revisions/000N/`.",
-            "- **Atomic switch:** `manifest.json` swaps atomically via `mv` only *after* state & scripts are written.",
-            "- **Staleness-proof ops:** Old aliased ops (`set_progress` → `update_progress`) keep working transparently; removed ops (`upsert_check`) safely fall back to `work/events.jsonl` and return the fresh contract inline.",
-            "- **Zero remote install:** Pi runs locally while executing `read`, `edit`, `write`, `bash`, `find`, `ls`, `grep` remotely over multiplexed SSH.",
-          ].join("\n"),
+          headline: "Rev 2 attention board ready — try staging responses across multiple cards.",
+          status: "success",
+          bullets: [
+            { tag: "TRIAGE", tone: "danger", text: "1 security verification flagged at top." },
+            { tag: "DECIDE", tone: "warning", text: "2 open decisions with 1-click recommendations." },
+            { tag: "BLAST", tone: "info", text: "2 impacted areas mapped with downstream callers." },
+          ],
         },
       },
       actionScripts: {

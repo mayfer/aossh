@@ -2,11 +2,14 @@
 
 **Every AI task gets its own live, adaptive GUI over plain SSH — with zero server-side installation.**
 
-`aossh` is a **dual-agent meta-harness** built on top of the [Pi coding agent SDK](https://github.com/badlogic/pi-mono) (`@mariozechner/pi-coding-agent`). Instead of hand-rolling another LLM loop, `aossh` delegates agent execution, retries, auto-compaction, mid-turn steering, and coding tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) to Pi — plugging every tool directly into a hardened, zero-install SSH transport — so `aossh` can focus purely on:
+`aossh` is a **progressive, asymmetric-attention dual-agent cockpit** built on the [Pi coding agent SDK](https://github.com/badlogic/pi-mono) (`@mariozechner/pi-coding-agent`).
 
-1. **Dual-agent coordination** (**Worker** for engineering + **Presenter** for live adaptive GUI & isolated UI chat),
-2. **Staleness-proof atomic state & contract evolution** under `~/.aossh/apps/<app-id>/`, and
-3. **A crisp browser cockpit** over a single multiplexed OpenSSH `ControlMaster`.
+Rather than forcing a pre-designed dashboard on turn 1 or making a busy human wade through 10 pages of prose buried under 30 pages of tool output, every thread starts as a **clean, turn-grouped Pi chat** (with collapsed work traces) and **progressively earns targeted attention surfaces one piece at a time** — only when real complexity warrants them:
+
+1. **Progressive Discovery (Earn Every Pixel):** Simple prompts stay in pure chat (`Rev 0`). When multi-step work uncovers real risks, open tradeoffs, or cross-cutting edits, the **Presenter** adds only the specific earned lenses (`triage_list` for security/critical risks & spec/bug deltas, `decision_list` for 1-click choices with recommendations, `blast_radius` for downstream impact, `brief` for 5-second TL;DRs) beside your live chat — never hiding your conversation.
+2. **Multi-Aspect Staged Responses:** React to 5 different aspects in 5 different ways (click a security fix, pick an option on Decision A, challenge Blast Radius row #3 with a 6-word note) and dispatch them together in one crisp structured turn.
+3. **Workspace-Shared Attention Profile:** Learned user psychology (`userSignals`, `dismissedPatterns`, `earnedLenses`) persists in `profile.json` and carries across new threads in the same workspace.
+4. **Zero-Install Hardened SSH Transport:** Single multiplexed OpenSSH `ControlMaster`, single-writer atomic POSIX files under `~/.aossh/apps/<app-id>/`, and staleness-proof `OpDispatcher`.
 
 > **Server prerequisites:** `sshd`, POSIX `/bin/sh`, and standard Unix utilities (`mkdir`, `cat`, `mv`, `chmod`, `ls`, `wc`, `tail`, `cksum`, `sleep`).
 > **No remote daemon. No Python/Node/Bun/`jq` on the server. No open remote ports or port forwarding.**

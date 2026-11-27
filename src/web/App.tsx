@@ -1,17 +1,22 @@
 import React, { useEffect, useState } from "react";
-import { defaultActivityState, type CoordinationMode } from "../shared/schema.ts";
+import {
+  defaultActivityState,
+  type CoordinationMode,
+  type TargetedResponse,
+} from "../shared/schema.ts";
 import { ContractDrawer } from "./components/ContractDrawer.tsx";
 import { PresenterChatPanel } from "./components/PresenterChatPanel.tsx";
 import { RawStreamView } from "./components/RawStreamView.tsx";
 import { ScreenRenderer } from "./components/ScreenRenderer.tsx";
 import { useBridge } from "./hooks/useBridge.ts";
 
-type StreamDrawerTab = "closed" | "worker" | "presenter";
 type PromptTarget = "worker" | "presenter";
+type CockpitLayout = "split" | "board" | "chat";
 
 export function App() {
   const bridge = useBridge();
-  const [drawerTab, setDrawerTab] = useState<StreamDrawerTab>("closed");
+  const [layoutMode, setLayoutMode] = useState<CockpitLayout>("split");
+  const [presenterDrawerOpen, setPresenterDrawerOpen] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [promptTarget, setPromptTarget] = useState<PromptTarget>("worker");
   const [promptText, setPromptText] = useState("");
@@ -19,49 +24,41 @@ export function App() {
   const [showContract, setShowContract] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
 
+  // Multi-aspect targeted responses staged across cards (answer 5 aspects in 5 ways, send as 1 turn!)
+  const [stagedResponses, setStagedResponses] = useState<Record<string, TargetedResponse>>({});
+
   const [newTitle, setNewTitle] = useState("");
   const [newCwd, setNewCwd] = useState("");
   const [newMode, setNewMode] = useState<CoordinationMode>("async");
   const [newPrompt, setNewPrompt] = useState("");
   const [creatingApp, setCreatingApp] = useState(false);
 
-  const [seenWorkerCount, setSeenWorkerCount] = useState(0);
   const [seenPresenterCount, setSeenPresenterCount] = useState(0);
 
   const snapshot = bridge.snapshot;
   const manifest = snapshot?.manifest;
   const activity = snapshot?.activity ?? defaultActivityState();
   const isConnected = bridge.wsConnected && bridge.hostConnected;
-  const hasScreen = Boolean(snapshot?.screen && (manifest?.revision ?? 0) > 0);
-  const workerEventCount = snapshot?.events.length ?? 0;
+  const hasScreen = Boolean(
+    snapshot?.screen &&
+      snapshot.screen.components.length > 0 &&
+      (manifest?.revision ?? 0) > 0,
+  );
   const presenterMsgCount = snapshot?.presenterChat.length ?? 0;
 
-  // Close drawer cleanly when switching to a Rev 0 app (since Rev 0 already renders the full raw stream)
+  // Reset staged responses & unread cursors when switching apps
   useEffect(() => {
-    if (!hasScreen && drawerTab === "worker") {
-      setDrawerTab("closed");
-    }
-  }, [hasScreen, drawerTab]);
-
-  // Reset unread cursors when switching apps or viewing a stream
-  useEffect(() => {
-    setSeenWorkerCount(workerEventCount);
+    setStagedResponses({});
     setSeenPresenterCount(presenterMsgCount);
   }, [bridge.selectedAppId]);
 
   useEffect(() => {
-    if (!hasScreen || drawerTab === "worker") {
-      setSeenWorkerCount(workerEventCount);
-    }
-  }, [hasScreen, drawerTab, workerEventCount]);
-
-  useEffect(() => {
-    if (drawerTab === "presenter") {
+    if (presenterDrawerOpen) {
       setSeenPresenterCount(presenterMsgCount);
     }
-  }, [drawerTab, presenterMsgCount]);
+  }, [presenterDrawerOpen, presenterMsgCount]);
 
-  // Escape closes modals first, then collapses bottom stream popover
+  // Escape closes modals first, then collapses Presenter chat popover
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -69,33 +66,79 @@ export function App() {
         setShowNewModal(false);
       } else if (showContract) {
         setShowContract(false);
-      } else if (drawerTab !== "closed") {
-        setDrawerTab("closed");
+      } else if (presenterDrawerOpen) {
+        setPresenterDrawerOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showNewModal, showContract, drawerTab]);
+  }, [showNewModal, showContract, presenterDrawerOpen]);
 
-  const workerUnread =
-    hasScreen && drawerTab !== "worker" ? Math.max(0, workerEventCount - seenWorkerCount) : 0;
-  const presenterUnread =
-    drawerTab !== "presenter" ? Math.max(0, presenterMsgCount - seenPresenterCount) : 0;
+  const presenterUnread = !presenterDrawerOpen
+    ? Math.max(0, presenterMsgCount - seenPresenterCount)
+    : 0;
 
   const workerBusy =
     activity.worker.status === "working" || activity.worker.status === "waiting_sync";
   const presenterBusy =
     activity.presenter.status === "working" || activity.presenter.status === "publishing";
 
-  const toggleDrawer = (tab: "worker" | "presenter") => {
-    setPromptTarget(tab);
-    setDrawerTab((cur) => (cur === tab ? "closed" : tab));
+  const stagedList = Object.values(stagedResponses);
+
+  const stageResponse = (resp: TargetedResponse) => {
+    setStagedResponses((prev) => ({ ...prev, [resp.id]: resp }));
+    setPromptTarget("worker");
+  };
+
+  const unstageResponse = (id: string) => {
+    setStagedResponses((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleSendSingleResponse = async (resp: TargetedResponse) => {
+    if (!bridge.selectedAppId || !isConnected) return;
+    setSendingPrompt(true);
+    try {
+      const res = await bridge.sendTargetedResponses(bridge.selectedAppId, [resp]);
+      if (res.ok) unstageResponse(resp.id);
+    } finally {
+      setSendingPrompt(false);
+    }
+  };
+
+  const handleDispatchStaged = async (extraNote?: string) => {
+    if (!bridge.selectedAppId || !isConnected || stagedList.length === 0) return;
+    setSendingPrompt(true);
+    try {
+      const res = await bridge.sendTargetedResponses(
+        bridge.selectedAppId,
+        stagedList,
+        extraNote?.trim() || undefined,
+      );
+      if (res.ok) {
+        setStagedResponses({});
+        if (extraNote !== undefined) setPromptText("");
+      }
+    } finally {
+      setSendingPrompt(false);
+    }
   };
 
   const handleSendPrompt = async (overrideText?: string, forceTarget?: PromptTarget) => {
     const text = (overrideText ?? promptText).trim();
-    if (!text || !isConnected) return;
     const target = forceTarget ?? promptTarget;
+    if (!isConnected) return;
+
+    // If sending to Worker while responses are staged, bundle them into ONE crisp structured turn!
+    if (target === "worker" && bridge.selectedAppId && stagedList.length > 0 && !overrideText) {
+      await handleDispatchStaged(text);
+      return;
+    }
+
+    if (!text) return;
 
     setSendingPrompt(true);
     try {
@@ -107,12 +150,12 @@ export function App() {
         });
         if (res.ok && target === "presenter" && res.appId) {
           await bridge.sendPresenterPrompt(res.appId, text);
-          setDrawerTab("presenter");
+          setPresenterDrawerOpen(true);
         }
         if (res.ok && !overrideText) setPromptText("");
       } else if (target === "presenter") {
         const res = await bridge.sendPresenterPrompt(bridge.selectedAppId, text);
-        setDrawerTab("presenter");
+        setPresenterDrawerOpen(true);
         if (res.ok && !overrideText) setPromptText("");
       } else {
         const res = await bridge.sendPrompt(bridge.selectedAppId, text);
@@ -163,6 +206,9 @@ export function App() {
           ? "ERROR"
           : "IDLE";
 
+  const showBoard = hasScreen && layoutMode !== "chat";
+  const showChat = !hasScreen || layoutMode !== "board";
+
   return (
     <div className="bios-shell">
       {/* Single Minimalist BIOS Top Bar */}
@@ -177,7 +223,7 @@ export function App() {
               <span className="bios-divider">/</span>
               <span className="bios-app-title">{manifest.title}</span>
               <span className="bios-rev-chip">
-                {manifest.revision === 0 ? "REV 0" : `REV ${manifest.revision}`}
+                {manifest.revision === 0 ? "CHAT" : `REV ${manifest.revision}`}
               </span>
             </>
           )}
@@ -198,7 +244,9 @@ export function App() {
                         : "idle"
                   }`}
                   title={activity.worker.detail ?? "Worker status"}
-                  onClick={() => (hasScreen ? toggleDrawer("worker") : undefined)}
+                  onClick={() => {
+                    if (hasScreen && layoutMode === "board") setLayoutMode("split");
+                  }}
                 >
                   <span className={workerBusy ? "bios-blink" : ""}>●</span>
                   <span>WORKER</span>
@@ -231,7 +279,10 @@ export function App() {
                         : "idle"
                   }`}
                   title={activity.presenter.detail ?? "Presenter status"}
-                  onClick={() => toggleDrawer("presenter")}
+                  onClick={() => {
+                    setPresenterDrawerOpen((o) => !o);
+                    setPromptTarget("presenter");
+                  }}
                 >
                   <span className={presenterBusy ? "bios-blink" : ""}>●</span>
                   <span>PRESENTER</span>
@@ -255,7 +306,31 @@ export function App() {
             </div>
           )}
 
-          {/* Compact Flat Controls (no brackets, no noisy borders) */}
+          {/* View Switcher (only appears once Presenter has earned >= 1 card) */}
+          {hasScreen && (
+            <div className="bios-seg">
+              <button
+                className={`bios-btn ${layoutMode === "split" ? "active" : ""}`}
+                onClick={() => setLayoutMode("split")}
+              >
+                Split
+              </button>
+              <button
+                className={`bios-btn ${layoutMode === "board" ? "active" : ""}`}
+                onClick={() => setLayoutMode("board")}
+              >
+                Board
+              </button>
+              <button
+                className={`bios-btn ${layoutMode === "chat" ? "active" : ""}`}
+                onClick={() => setLayoutMode("chat")}
+              >
+                Chat
+              </button>
+            </div>
+          )}
+
+          {/* Async / Sync Coordination Toggle */}
           {manifest && (
             <div className="bios-seg">
               <button
@@ -280,7 +355,7 @@ export function App() {
               className="bios-btn"
               disabled={!isConnected || presenterBusy}
               onClick={() => void bridge.triggerPresenterSync(manifest.appId)}
-              title="Ask Presenter to inspect latest work and update GUI"
+              title="Ask Presenter to review the latest work and add or update earned cards"
             >
               Sync UI
             </button>
@@ -290,9 +365,9 @@ export function App() {
             <button
               className="bios-btn"
               onClick={() => setShowContract(true)}
-              title="Inspect Presenter contract, exposed ops, and state"
+              title="Inspect Contract, Pi telemetry, and Learned Attention Profile"
             >
-              Contract ({snapshot.contract?.ops.length ?? 0})
+              Profile
             </button>
           )}
 
@@ -302,11 +377,11 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Split: Quiet BIOS Sidebar + Viewport */}
+      {/* Main Split: Quiet BIOS Sidebar + Progressive Viewport */}
       <div className="bios-body">
         <aside className="bios-sidebar">
           <div className="bios-sidebar-top">
-            <span className="bios-sidebar-label">APPS</span>
+            <span className="bios-sidebar-label">THREADS</span>
             <button
               className="bios-btn bios-btn-accent"
               disabled={!isConnected}
@@ -319,7 +394,7 @@ export function App() {
           <div className="bios-app-list">
             {bridge.apps.length === 0 ? (
               <div className="bios-empty-list">
-                No apps yet. Type a prompt below or click + New.
+                No threads yet. Type a prompt below or click + New.
               </div>
             ) : (
               bridge.apps.map((app) => (
@@ -330,7 +405,7 @@ export function App() {
                 >
                   <div className="bios-app-name">{app.title}</div>
                   <div className="bios-app-meta">
-                    <span>REV {app.revision}</span>
+                    <span>{app.revision === 0 ? "CHAT" : `REV ${app.revision}`}</span>
                     <span>{app.mode.toUpperCase()}</span>
                   </div>
                 </button>
@@ -345,7 +420,7 @@ export function App() {
           </div>
         </aside>
 
-        {/* Center Column: Alerts + Canvas + Bottom Stream Popover + Unified Prompt Bar */}
+        {/* Center Column: Alerts + Progressive Split Cockpit + Isolated Presenter Popover + Dock */}
         <main className="bios-main">
           {!isConnected && (
             <div className="bios-alert err">
@@ -357,79 +432,60 @@ export function App() {
           {snapshot?.revisionError && (
             <div className="bios-alert warn">
               Malformed revision {manifest?.revision}: {snapshot.revisionError}.{" "}
-              {snapshot.screen ? "Keeping last valid screen." : "Showing raw stream."}
+              {snapshot.screen ? "Keeping last valid board." : "Showing chat."}
             </div>
           )}
 
           {bridge.errorBanner && <div className="bios-alert err">{bridge.errorBanner}</div>}
 
-          {/* Primary Viewport */}
+          {/* Primary Progressive Viewport */}
           <div className="bios-viewport-wrap">
-            {hasScreen && snapshot?.screen ? (
-              <div className="bios-canvas-scroll">
-                <ScreenRenderer
-                  key={`${manifest?.appId ?? ""}-rev-${manifest?.revision ?? 0}`}
-                  screen={snapshot.screen}
-                  contract={snapshot.contract}
-                  state={snapshot.state}
-                  events={snapshot.events}
-                  revision={manifest?.revision ?? 0}
-                  disabled={!isConnected}
-                  pendingActions={bridge.pendingActions}
-                  onInvokeAction={async (action, payload) => {
-                    if (!manifest) return;
-                    await bridge.invokeAction(manifest.appId, manifest.revision, action, payload);
-                  }}
-                />
-              </div>
-            ) : (
-              <div className="bios-raw-scroll">
-                <RawStreamView
-                  events={snapshot?.events ?? []}
-                  revision={manifest?.revision ?? 0}
-                  hasAgent={bridge.agentAttached}
-                  onQuickPrompt={
-                    isConnected ? (text) => void handleSendPrompt(text, "worker") : undefined
-                  }
-                />
-              </div>
-            )}
+            <div className={`cockpit-split ${showBoard && showChat ? "dual" : "single"}`}>
+              {showBoard && snapshot?.screen && (
+                <div className="cockpit-board-pane">
+                  <ScreenRenderer
+                    key={`${manifest?.appId ?? ""}-rev-${manifest?.revision ?? 0}`}
+                    screen={snapshot.screen}
+                    contract={snapshot.contract}
+                    state={snapshot.state}
+                    events={snapshot.events}
+                    revision={manifest?.revision ?? 0}
+                    disabled={!isConnected}
+                    pendingActions={bridge.pendingActions}
+                    stagedResponses={stagedResponses}
+                    onStageResponse={stageResponse}
+                    onUnstageResponse={unstageResponse}
+                    onSendSingleResponse={handleSendSingleResponse}
+                    onInvokeAction={async (action, payload) => {
+                      if (!manifest) return;
+                      await bridge.invokeAction(manifest.appId, manifest.revision, action, payload);
+                    }}
+                  />
+                </div>
+              )}
 
-            {/* Bottom Popover Drawer for Quick Access to Worker Stream & Direct Presenter Chat */}
-            {drawerTab !== "closed" && snapshot && (
+              {showChat && (
+                <div className={`cockpit-chat-pane ${showBoard ? "companion" : "solo"}`}>
+                  <RawStreamView
+                    events={snapshot?.events ?? []}
+                    revision={manifest?.revision ?? 0}
+                    hasAgent={bridge.agentAttached}
+                    workerBusy={workerBusy}
+                    compact={showBoard}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Bottom Popover Drawer for Isolated Direct Presenter Chat */}
+            {presenterDrawerOpen && snapshot && (
               <div className={`bios-popover ${drawerExpanded ? "expanded" : ""}`}>
                 <div className="bios-popover-head">
                   <div className="bios-popover-tabs">
-                    {hasScreen && (
-                      <button
-                        type="button"
-                        className={`bios-popover-tab ${drawerTab === "worker" ? "active" : ""}`}
-                        onClick={() => {
-                          setDrawerTab("worker");
-                          setPromptTarget("worker");
-                        }}
-                      >
-                        <span className={workerBusy ? "bios-txt-yellow bios-blink" : "bios-txt-muted"}>
-                          ●
-                        </span>
-                        <span>Worker Raw Stream</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className={`bios-popover-tab ${drawerTab === "presenter" ? "active-cyan" : ""}`}
-                      onClick={() => {
-                        setDrawerTab("presenter");
-                        setPromptTarget("presenter");
-                      }}
-                    >
-                      <span
-                        className={presenterBusy ? "bios-txt-cyan bios-blink" : "bios-txt-muted"}
-                      >
-                        ●
-                      </span>
-                      <span>Presenter Chat (Isolated)</span>
-                    </button>
+                    <span className="bios-popover-tab active-cyan">
+                      <span className={presenterBusy ? "bios-txt-cyan bios-blink" : ""}>●</span>
+                      <span>Presenter Chat (UI-Only · Never Interrupts Worker)</span>
+                    </span>
                   </div>
 
                   <div className="bios-popover-actions">
@@ -443,7 +499,10 @@ export function App() {
                     <button
                       type="button"
                       className="bios-btn"
-                      onClick={() => setDrawerTab("closed")}
+                      onClick={() => {
+                        setPresenterDrawerOpen(false);
+                        setPromptTarget("worker");
+                      }}
                     >
                       Hide
                     </button>
@@ -451,18 +510,7 @@ export function App() {
                 </div>
 
                 <div className="bios-popover-body">
-                  {drawerTab === "worker" ? (
-                    <RawStreamView
-                      events={snapshot.events}
-                      revision={manifest?.revision ?? 0}
-                      hasAgent={bridge.agentAttached}
-                    />
-                  ) : (
-                    <PresenterChatPanel
-                      messages={snapshot.presenterChat}
-                      activity={activity}
-                    />
-                  )}
+                  <PresenterChatPanel messages={snapshot.presenterChat} activity={activity} />
                 </div>
               </div>
             )}
@@ -491,7 +539,53 @@ export function App() {
             </div>
           )}
 
-          {/* Unified Bottom BIOS Command Bar with Quick Popover Toggles for Both Streams */}
+          {/* Staged Multi-Aspect Responses Tray */}
+          {stagedList.length > 0 && (
+            <div className="bios-staged-tray">
+              <div className="bios-staged-chips">
+                <span className="bios-staged-label">
+                  STAGED ({stagedList.length})
+                </span>
+                {stagedList.map((item) => (
+                  <span key={item.id} className="bios-staged-chip">
+                    <span className="bios-staged-aspect">{item.aspect}</span>
+                    <span className="bios-staged-text">
+                      {item.title.slice(0, 28)}
+                      {item.choiceLabel ? ` → ${item.choiceLabel}` : ""}
+                      {item.note ? ` · "${item.note.slice(0, 24)}"` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="bios-staged-x"
+                      onClick={() => unstageResponse(item.id)}
+                      title="Remove staged response"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="bios-staged-actions">
+                <button
+                  type="button"
+                  className="bios-btn"
+                  onClick={() => setStagedResponses({})}
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  className="bios-btn bios-btn-accent"
+                  disabled={!isConnected || sendingPrompt}
+                  onClick={() => void handleDispatchStaged(promptText)}
+                >
+                  Send {stagedList.length} {stagedList.length === 1 ? "Response" : "Responses"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Unified Bottom BIOS Command Bar */}
           <form
             className={`bios-dock ${promptTarget === "presenter" ? "mode-presenter" : "mode-worker"}`}
             onSubmit={(e) => {
@@ -502,44 +596,27 @@ export function App() {
             <div className="bios-dock-toggles">
               <button
                 type="button"
-                className={`bios-dock-tab ${promptTarget === "worker" ? "selected" : ""} ${
-                  drawerTab === "worker" ? "open" : ""
-                }`}
+                className={`bios-dock-tab ${promptTarget === "worker" ? "selected" : ""}`}
                 onClick={() => {
-                  if (hasScreen) {
-                    toggleDrawer("worker");
-                  } else {
-                    setPromptTarget("worker");
-                    setDrawerTab("closed");
-                  }
+                  setPromptTarget("worker");
+                  setPresenterDrawerOpen(false);
                 }}
-                title={
-                  hasScreen
-                    ? "Toggle Worker raw chat stream popover & target Worker"
-                    : "Target Worker"
-                }
+                title="Target Worker (sends engineering prompts & staged card responses)"
               >
                 <span className={workerBusy ? "bios-txt-yellow bios-blink" : "bios-txt-muted"}>
                   ●
                 </span>
                 <span>Worker</span>
-                {workerUnread > 0 && (
-                  <span className="bios-unread-badge">
-                    {workerUnread > 99 ? "99+" : workerUnread}
-                  </span>
-                )}
-                {hasScreen && (
-                  <span className="bios-caret">{drawerTab === "worker" ? "▾" : "▴"}</span>
-                )}
               </button>
 
               <button
                 type="button"
-                className={`bios-dock-tab ${promptTarget === "presenter" ? "selected-cyan" : ""} ${
-                  drawerTab === "presenter" ? "open" : ""
-                }`}
-                onClick={() => toggleDrawer("presenter")}
-                title="Toggle isolated Presenter direct chat popover & target Presenter (never interrupts Worker)"
+                className={`bios-dock-tab ${promptTarget === "presenter" ? "selected-cyan" : ""}`}
+                onClick={() => {
+                  setPromptTarget("presenter");
+                  setPresenterDrawerOpen((o) => !o);
+                }}
+                title="Toggle isolated Presenter direct chat (shape presentation & attention preferences without interrupting Worker)"
               >
                 <span className={presenterBusy ? "bios-txt-cyan bios-blink" : "bios-txt-muted"}>
                   ●
@@ -550,7 +627,7 @@ export function App() {
                     {presenterUnread > 99 ? "99+" : presenterUnread}
                   </span>
                 )}
-                <span className="bios-caret">{drawerTab === "presenter" ? "▾" : "▴"}</span>
+                <span className="bios-caret">{presenterDrawerOpen ? "▾" : "▴"}</span>
               </button>
             </div>
 
@@ -560,10 +637,12 @@ export function App() {
               disabled={!isConnected || sendingPrompt}
               placeholder={
                 promptTarget === "presenter"
-                  ? "Direct to Presenter (UI/layout demands only — Worker won't see this)..."
-                  : manifest
-                    ? `Message Worker for "${manifest.title}"...`
-                    : "Type a prompt to start a new Revision 0 app..."
+                  ? "Direct to Presenter (how to prioritize/show info — Worker won't see this)..."
+                  : stagedList.length > 0
+                    ? `Optional overall note to send with ${stagedList.length} staged response${stagedList.length === 1 ? "" : "s"} (or press Enter)...`
+                    : manifest
+                      ? `Message Worker for "${manifest.title}"...`
+                      : "Type a prompt to start a new thread..."
               }
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
@@ -578,20 +657,38 @@ export function App() {
             <button
               className={`bios-btn ${promptTarget === "presenter" ? "bios-btn-cyan" : "bios-btn-accent"}`}
               type="submit"
-              disabled={!isConnected || sendingPrompt || !promptText.trim()}
+              disabled={
+                !isConnected ||
+                sendingPrompt ||
+                (!promptText.trim() && !(promptTarget === "worker" && stagedList.length > 0))
+              }
             >
-              {sendingPrompt ? "Sending" : "Send"}
+              {sendingPrompt
+                ? "Sending"
+                : promptTarget === "worker" && stagedList.length > 0
+                  ? `Send (${stagedList.length})`
+                  : "Send"}
             </button>
           </form>
         </main>
       </div>
 
-      {/* Contract Inspector */}
+      {/* Contract & Attention Profile Inspector */}
       {showContract && snapshot && (
-        <ContractDrawer snapshot={snapshot} onClose={() => setShowContract(false)} />
+        <ContractDrawer
+          snapshot={snapshot}
+          onSaveProjectTemplate={
+            manifest && isConnected
+              ? async () => {
+                  await bridge.saveProjectTemplate(manifest.appId);
+                }
+              : undefined
+          }
+          onClose={() => setShowContract(false)}
+        />
       )}
 
-      {/* New App Dialog */}
+      {/* New Thread Dialog */}
       {showNewModal && (
         <div className="bios-modal-backdrop" onClick={() => setShowNewModal(false)}>
           <form
@@ -601,9 +698,9 @@ export function App() {
           >
             <div className="bios-modal-head">
               <div>
-                <div className="bios-modal-title">New Agent App</div>
+                <div className="bios-modal-title">New Thread</div>
                 <div className="bios-modal-sub">
-                  Starts at Revision 0 raw stream until Presenter publishes Revision 1
+                  Starts in clean Pi chat; inherits workspace attention preferences
                 </div>
               </div>
               <button
@@ -617,11 +714,11 @@ export function App() {
 
             <div className="bios-modal-body">
               <div className="bios-field">
-                <label>App Title *</label>
+                <label>Title *</label>
                 <input
                   className="bios-input"
                   required
-                  placeholder="e.g. Payments API Refactor"
+                  placeholder="e.g. Auth Middleware Audit"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                 />
@@ -650,7 +747,7 @@ export function App() {
               </div>
 
               <div className="bios-field">
-                <label>Initial Worker Prompt (optional)</label>
+                <label>Initial Prompt (optional)</label>
                 <textarea
                   className="bios-input"
                   rows={3}
@@ -673,7 +770,7 @@ export function App() {
                   className="bios-btn bios-btn-accent"
                   disabled={creatingApp || !newTitle.trim()}
                 >
-                  {creatingApp ? "Creating..." : "Create App"}
+                  {creatingApp ? "Creating..." : "Create Thread"}
                 </button>
               </div>
             </div>

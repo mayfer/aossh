@@ -6,6 +6,7 @@ import type {
   FormField,
   Screen,
   ScreenNode,
+  TargetedResponse,
   Tone,
   WorkEvent,
 } from "../../shared/schema.ts";
@@ -20,6 +21,10 @@ interface ScreenRendererProps {
   disabled: boolean;
   pendingActions: Record<string, boolean>;
   onInvokeAction: (action: string, payload?: unknown) => Promise<void>;
+  stagedResponses?: Record<string, TargetedResponse>;
+  onStageResponse?: (resp: TargetedResponse) => void;
+  onUnstageResponse?: (id: string) => void;
+  onSendSingleResponse?: (resp: TargetedResponse) => Promise<void>;
 }
 
 interface ConfirmRequest {
@@ -77,6 +82,10 @@ export function ScreenRenderer({
   disabled,
   pendingActions,
   onInvokeAction,
+  stagedResponses = {},
+  onStageResponse,
+  onUnstageResponse,
+  onSendSingleResponse,
 }: ScreenRendererProps) {
   const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
 
@@ -115,6 +124,10 @@ export function ScreenRenderer({
             disabled={disabled}
             pendingActions={pendingActions}
             onRequestAction={requestAction}
+            stagedResponses={stagedResponses}
+            onStageResponse={onStageResponse}
+            onUnstageResponse={onUnstageResponse}
+            onSendSingleResponse={onSendSingleResponse}
           />
         ))}
       </div>
@@ -155,42 +168,23 @@ interface NodeViewProps {
   disabled: boolean;
   pendingActions: Record<string, boolean>;
   onRequestAction: (action: string, payload?: unknown, confirm?: string) => void;
+  stagedResponses: Record<string, TargetedResponse>;
+  onStageResponse?: (resp: TargetedResponse) => void;
+  onUnstageResponse?: (id: string) => void;
+  onSendSingleResponse?: (resp: TargetedResponse) => Promise<void>;
 }
 
-function NodeView({
-  node,
-  state,
-  events,
-  disabled,
-  pendingActions,
-  onRequestAction,
-}: NodeViewProps) {
+function NodeView(props: NodeViewProps) {
+  const { node, state, events, disabled, pendingActions, onRequestAction } = props;
   switch (node.type) {
     case "section":
-      return (
-        <SectionNodeView
-          node={node}
-          state={state}
-          events={events}
-          disabled={disabled}
-          pendingActions={pendingActions}
-          onRequestAction={onRequestAction}
-        />
-      );
+      return <SectionNodeView {...props} node={node} />;
 
     case "grid":
       return (
         <div className={`p-grid cols-${node.columns ?? 2}`}>
           {node.children.map((child, idx) => (
-            <NodeView
-              key={child.id ?? `${child.type}-${idx}`}
-              node={child}
-              state={state}
-              events={events}
-              disabled={disabled}
-              pendingActions={pendingActions}
-              onRequestAction={onRequestAction}
-            />
+            <NodeView key={child.id ?? `${child.type}-${idx}`} {...props} node={child} />
           ))}
         </div>
       );
@@ -199,30 +193,13 @@ function NodeView({
       return (
         <div className="p-row">
           {node.children.map((child, idx) => (
-            <NodeView
-              key={child.id ?? `${child.type}-${idx}`}
-              node={child}
-              state={state}
-              events={events}
-              disabled={disabled}
-              pendingActions={pendingActions}
-              onRequestAction={onRequestAction}
-            />
+            <NodeView key={child.id ?? `${child.type}-${idx}`} {...props} node={child} />
           ))}
         </div>
       );
 
     case "tabs":
-      return (
-        <TabsNodeView
-          node={node}
-          state={state}
-          events={events}
-          disabled={disabled}
-          pendingActions={pendingActions}
-          onRequestAction={onRequestAction}
-        />
-      );
+      return <TabsNodeView {...props} node={node} />;
 
     case "status": {
       const bound = node.data ? getByPath(state, node.data) : undefined;
@@ -581,17 +558,25 @@ function NodeView({
         </div>
       );
     }
+
+    case "brief":
+      return <BriefNodeView node={node} state={state} />;
+
+    case "triage_list":
+      return <TriageListNodeView {...props} node={node} />;
+
+    case "decision_list":
+      return <DecisionListNodeView {...props} node={node} />;
+
+    case "blast_radius":
+      return <BlastRadiusNodeView {...props} node={node} />;
   }
 }
 
-function SectionNodeView({
-  node,
-  state,
-  events,
-  disabled,
-  pendingActions,
-  onRequestAction,
-}: NodeViewProps & { node: Extract<ScreenNode, { type: "section" }> }) {
+function SectionNodeView(
+  props: NodeViewProps & { node: Extract<ScreenNode, { type: "section" }> },
+) {
+  const { node } = props;
   const [collapsed, setCollapsed] = useState(Boolean(node.defaultCollapsed));
   return (
     <section className="p-section">
@@ -614,15 +599,7 @@ function SectionNodeView({
       {!collapsed && (
         <div className="p-section-body">
           {node.children.map((child, idx) => (
-            <NodeView
-              key={child.id ?? `${child.type}-${idx}`}
-              node={child}
-              state={state}
-              events={events}
-              disabled={disabled}
-              pendingActions={pendingActions}
-              onRequestAction={onRequestAction}
-            />
+            <NodeView key={child.id ?? `${child.type}-${idx}`} {...props} node={child} />
           ))}
         </div>
       )}
@@ -630,14 +607,10 @@ function SectionNodeView({
   );
 }
 
-function TabsNodeView({
-  node,
-  state,
-  events,
-  disabled,
-  pendingActions,
-  onRequestAction,
-}: NodeViewProps & { node: Extract<ScreenNode, { type: "tabs" }> }) {
+function TabsNodeView(
+  props: NodeViewProps & { node: Extract<ScreenNode, { type: "tabs" }> },
+) {
+  const { node, state } = props;
   const [activeId, setActiveId] = useState(node.defaultTab ?? node.tabs[0]?.id ?? "");
   const activeTab = node.tabs.find((t) => t.id === activeId) ?? node.tabs[0];
 
@@ -664,16 +637,744 @@ function TabsNodeView({
       {activeTab && (
         <div className="p-tabs-panel">
           {activeTab.children.map((child, idx) => (
-            <NodeView
-              key={child.id ?? `${child.type}-${idx}`}
-              node={child}
-              state={state}
-              events={events}
-              disabled={disabled}
-              pendingActions={pendingActions}
-              onRequestAction={onRequestAction}
-            />
+            <NodeView key={child.id ?? `${child.type}-${idx}`} {...props} node={child} />
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ==========================================================================
+   OPINIONATED ATTENTION-FIRST PRIMITIVES
+   ========================================================================== */
+
+const SEVERITY_RANK: Record<string, number> = {
+  critical: 0,
+  breaking: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  info: 4,
+};
+
+function severityTone(sev: string): string {
+  switch (sev.toLowerCase()) {
+    case "critical":
+    case "breaking":
+      return "danger";
+    case "high":
+      return "warning";
+    case "medium":
+      return "info";
+    default:
+      return "neutral";
+  }
+}
+
+function rootStateKey(dataPath?: string): string | undefined {
+  if (!dataPath) return undefined;
+  const first = dataPath.split(".")[0]?.trim();
+  return first || undefined;
+}
+
+function BriefNodeView({
+  node,
+  state,
+}: {
+  node: Extract<ScreenNode, { type: "brief" }>;
+  state: Record<string, unknown>;
+}) {
+  const bound = node.data ? getByPath(state, node.data) : undefined;
+  const boundObj =
+    typeof bound === "object" && bound !== null ? (bound as Record<string, unknown>) : undefined;
+  const headline = String(
+    resolveBinding(node.headline, state) ?? boundObj?.headline ?? boundObj?.summary ?? "",
+  );
+  const statusVal = resolveBinding(node.status, state) ?? boundObj?.status;
+  const nextStep = resolveBinding(node.nextStep, state) ?? boundObj?.nextStep;
+  const rawBullets = resolveBinding(node.bullets, state) ?? boundObj?.bullets;
+  const bullets = Array.isArray(rawBullets) ? rawBullets : [];
+
+  return (
+    <div className="p-card p-brief">
+      <div className="p-card-header">
+        <span className="p-eyebrow">{node.label ?? "TL;DR Brief"}</span>
+        {statusVal !== undefined && statusVal !== null && (
+          <span className={statusTagClass(String(statusVal))}>
+            <span className="p-dot" />
+            {String(statusVal)}
+          </span>
+        )}
+      </div>
+      {headline && <div className="p-brief-headline">{headline}</div>}
+      {bullets.length > 0 && (
+        <ul className="p-brief-bullets">
+          {bullets.map((b, idx) => {
+            if (typeof b === "string") {
+              return (
+                <li key={idx} className="p-brief-bullet">
+                  <span>{b}</span>
+                </li>
+              );
+            }
+            const rec = (b ?? {}) as Record<string, unknown>;
+            const tag = rec.tag ? String(rec.tag) : undefined;
+            const tone = rec.tone ? String(rec.tone) : "default";
+            const text = String(rec.text ?? rec.label ?? "");
+            return (
+              <li key={idx} className="p-brief-bullet">
+                {tag && <span className={`p-tag p-tag-${tone}`}>{tag}</span>}
+                <span>{text}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {nextStep !== undefined && nextStep !== null && String(nextStep).trim() && (
+        <div className="p-brief-next">
+          <span className="p-eyebrow">Next</span>
+          <span>{String(nextStep)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TriageListNodeView({
+  node,
+  state,
+  disabled,
+  stagedResponses,
+  onStageResponse,
+  onUnstageResponse,
+  onSendSingleResponse,
+  onRequestAction,
+}: NodeViewProps & { node: Extract<ScreenNode, { type: "triage_list" }> }) {
+  const raw = getByPath(state, node.data);
+  const rawItems = Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [commentOpen, setCommentOpen] = useState<Record<string, boolean>>({});
+  const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
+
+  const category = node.category ?? "general";
+  const sKey = rootStateKey(node.data);
+
+  const sortedItems = useMemo(() => {
+    return [...rawItems].sort((a, b) => {
+      const aDone = ["fixed", "accepted", "dismissed"].includes(String(a.status ?? "")) || Boolean(a.resolved);
+      const bDone = ["fixed", "accepted", "dismissed"].includes(String(b.status ?? "")) || Boolean(b.resolved);
+      if (aDone !== bDone) return aDone ? 1 : -1;
+      const ra = SEVERITY_RANK[String(a.severity ?? "info").toLowerCase()] ?? 4;
+      const rb = SEVERITY_RANK[String(b.severity ?? "info").toLowerCase()] ?? 4;
+      return ra - rb;
+    });
+  }, [rawItems]);
+
+  const openCount = sortedItems.filter(
+    (i) => !["fixed", "accepted", "dismissed"].includes(String(i.status ?? "")) && !i.resolved,
+  ).length;
+
+  const isCriticalCategory = category === "critical" || category === "security";
+
+  return (
+    <div className={`p-card ${isCriticalCategory && openCount > 0 ? "p-card-critical" : ""}`}>
+      <div className="p-card-header">
+        <div className="p-card-title-row">
+          <h4 className="p-card-title">{node.label ?? "Attention Items"}</h4>
+          <span className={`p-tag ${isCriticalCategory && openCount > 0 ? "p-tag-danger" : ""}`}>
+            {openCount} open / {sortedItems.length}
+          </span>
+        </div>
+      </div>
+
+      {sortedItems.length === 0 ? (
+        <p className="p-card-desc">{node.emptyText ?? "Nothing flagged here."}</p>
+      ) : (
+        <div className="p-triage-list">
+          {sortedItems.map((item, idx) => {
+            const id = String(item.id ?? `${category}-${idx}`);
+            const title = String(item.title ?? item.label ?? id);
+            const severity = String(item.severity ?? (isCriticalCategory ? "critical" : "medium")).toLowerCase();
+            const tone = severityTone(severity);
+            const summary = item.summary ? String(item.summary) : undefined;
+            const detail = item.detail ? String(item.detail) : undefined;
+            const status = String(item.status ?? (item.resolved ? "accepted" : "open")).toLowerCase();
+            const isSettled = ["fixed", "accepted", "dismissed"].includes(status) || Boolean(item.resolved);
+            const tags = Array.isArray(item.tags) ? item.tags.map(String) : [];
+            const quickReplies = Array.isArray(item.quickReplies)
+              ? (item.quickReplies as Array<{ label: string; value?: string; tone?: Tone }>)
+              : [];
+
+            const staged = stagedResponses[id];
+            const isExpanded = Boolean(expandedIds[id]);
+            const isCommentOpen = Boolean(commentOpen[id]);
+
+            const stageChoice = (choiceVal: string, choiceLbl: string) => {
+              const resp: TargetedResponse = {
+                id,
+                aspect: category,
+                title,
+                choice: choiceVal,
+                choiceLabel: choiceLbl,
+                note: draftNotes[id]?.trim() || staged?.note,
+                stateKey: sKey,
+              };
+              if (node.respondAction && !onStageResponse) {
+                onRequestAction(node.respondAction, resp);
+              } else {
+                onStageResponse?.(resp);
+              }
+            };
+
+            return (
+              <div
+                key={id}
+                className={`p-triage-item rail-${tone} ${isSettled ? "settled" : ""} ${staged ? "staged" : ""}`}
+              >
+                <div className="p-triage-top">
+                  <div className="p-triage-title-wrap">
+                    <span className={`p-tag p-tag-${tone}`}>{severity}</span>
+                    <span className="p-triage-title">{title}</span>
+                    {isSettled && (
+                      <span className="p-tag p-tag-success">
+                        {item.chosenLabel ? String(item.chosenLabel) : status}
+                      </span>
+                    )}
+                    {staged && <span className="p-tag p-tag-info">STAGED</span>}
+                  </div>
+                  <div className="p-triage-meta-btns">
+                    {detail && (
+                      <button
+                        type="button"
+                        className="p-link-btn"
+                        onClick={() => setExpandedIds((p) => ({ ...p, [id]: !p[id] }))}
+                      >
+                        {isExpanded ? "Hide details" : "Details"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="p-link-btn"
+                      disabled={disabled}
+                      onClick={() => setCommentOpen((p) => ({ ...p, [id]: !p[id] }))}
+                    >
+                      {isCommentOpen ? "Close" : "Respond"}
+                    </button>
+                  </div>
+                </div>
+
+                {summary && <div className="p-triage-summary">{summary}</div>}
+
+                {tags.length > 0 && (
+                  <div className="p-chip-row">
+                    {tags.map((t) => (
+                      <span key={t} className="p-mini-tag">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {isExpanded && detail && (
+                  <div className="p-detail-well">
+                    <MarkdownView content={detail} />
+                  </div>
+                )}
+
+                {(!isSettled || staged) && quickReplies.length > 0 && (
+                  <div className="p-quick-replies">
+                    {quickReplies.map((qr, qIdx) => {
+                      const val = qr.value ?? qr.label;
+                      const active = staged?.choice === val;
+                      return (
+                        <button
+                          key={`${val}-${qIdx}`}
+                          type="button"
+                          disabled={disabled}
+                          className={`p-btn p-btn-sm ${active ? "p-btn-primary" : qr.tone ? toneButtonClass(qr.tone) : ""}`}
+                          onClick={() => {
+                            if (active) onUnstageResponse?.(id);
+                            else stageChoice(val, qr.label);
+                          }}
+                        >
+                          {active ? `✓ ${qr.label}` : qr.label}
+                        </button>
+                      );
+                    })}
+                    {staged && onSendSingleResponse && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        className="p-link-btn strong"
+                        onClick={() => void onSendSingleResponse(staged)}
+                      >
+                        Send now
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {isCommentOpen && (
+                  <div className="p-inline-reply-box">
+                    <input
+                      className="p-input p-input-sm"
+                      type="text"
+                      disabled={disabled}
+                      placeholder={`Targeted instruction on "${title}"...`}
+                      value={draftNotes[id] ?? staged?.note ?? ""}
+                      onChange={(e) => setDraftNotes((p) => ({ ...p, [id]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const note = (draftNotes[id] ?? "").trim();
+                          if (!note && !staged?.choice) return;
+                          onStageResponse?.({
+                            id,
+                            aspect: category,
+                            title,
+                            choice: staged?.choice,
+                            choiceLabel: staged?.choiceLabel,
+                            note,
+                            stateKey: sKey,
+                          });
+                          setCommentOpen((p) => ({ ...p, [id]: false }));
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="p-btn p-btn-sm p-btn-primary"
+                      disabled={disabled || !(draftNotes[id] ?? "").trim()}
+                      onClick={() => {
+                        const note = (draftNotes[id] ?? "").trim();
+                        if (!note) return;
+                        onStageResponse?.({
+                          id,
+                          aspect: category,
+                          title,
+                          choice: staged?.choice,
+                          choiceLabel: staged?.choiceLabel,
+                          note,
+                          stateKey: sKey,
+                        });
+                        setCommentOpen((p) => ({ ...p, [id]: false }));
+                      }}
+                    >
+                      Stage
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DecisionListNodeView({
+  node,
+  state,
+  disabled,
+  stagedResponses,
+  onStageResponse,
+  onUnstageResponse,
+  onSendSingleResponse,
+}: NodeViewProps & { node: Extract<ScreenNode, { type: "decision_list" }> }) {
+  const raw = getByPath(state, node.data);
+  const items = Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : [];
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const sKey = rootStateKey(node.data);
+
+  const openItems = items.filter((d) => !d.resolved);
+  const recommendable = openItems.filter((d) => typeof d.recommendation === "string" && d.recommendation);
+
+  const stageAllRecommended = () => {
+    for (const d of recommendable) {
+      const id = String(d.id);
+      const question = String(d.question ?? id);
+      const recVal = String(d.recommendation);
+      const opts = Array.isArray(d.options)
+        ? (d.options as Array<{ value: string; label: string }>)
+        : [];
+      const match = opts.find((o) => o.value === recVal);
+      onStageResponse?.({
+        id,
+        aspect: "decision",
+        title: question,
+        choice: recVal,
+        choiceLabel: match?.label ?? recVal,
+        note: notes[id]?.trim() || undefined,
+        stateKey: sKey,
+      });
+    }
+  };
+
+  return (
+    <div className="p-card p-card-decisions">
+      <div className="p-card-header">
+        <div className="p-card-title-row">
+          <h4 className="p-card-title">{node.label ?? "Decisions Needed"}</h4>
+          <span className={`p-tag ${openItems.length > 0 ? "p-tag-warning" : "p-tag-success"}`}>
+            {openItems.length > 0 ? `${openItems.length} pending` : "All resolved"}
+          </span>
+        </div>
+        {recommendable.length > 0 && onStageResponse && (
+          <button
+            type="button"
+            className="p-btn p-btn-sm"
+            disabled={disabled}
+            onClick={stageAllRecommended}
+            title="Stage the Worker's recommended options so you can review & send in one click"
+          >
+            Stage recommended ({recommendable.length})
+          </button>
+        )}
+      </div>
+
+      {items.length === 0 ? (
+        <p className="p-card-desc">{node.emptyText ?? "No pending decisions."}</p>
+      ) : (
+        <div className="p-decision-list">
+          {items.map((item, idx) => {
+            const id = String(item.id ?? `dec-${idx}`);
+            const question = String(item.question ?? item.title ?? id);
+            const context = item.context ? String(item.context) : undefined;
+            const urgency = String(item.urgency ?? "recommended").toLowerCase();
+            const recVal = item.recommendation ? String(item.recommendation) : undefined;
+            const resolved = Boolean(item.resolved);
+            const allowNote = item.allowNote !== false;
+            const rawOpts = Array.isArray(item.options) ? item.options : [];
+            const options = rawOpts.map((o) =>
+              typeof o === "string"
+                ? { value: o, label: o, hint: undefined }
+                : {
+                    value: String((o as Record<string, unknown>).value ?? (o as Record<string, unknown>).label ?? ""),
+                    label: String((o as Record<string, unknown>).label ?? (o as Record<string, unknown>).value ?? ""),
+                    hint: (o as Record<string, unknown>).hint
+                      ? String((o as Record<string, unknown>).hint)
+                      : undefined,
+                  },
+            );
+            const staged = stagedResponses[id];
+
+            return (
+              <div
+                key={id}
+                className={`p-decision-card ${resolved ? "settled" : ""} ${staged ? "staged" : ""}`}
+              >
+                <div className="p-decision-head">
+                  <span className="p-decision-question">{question}</span>
+                  <div className="p-card-title-row">
+                    {resolved ? (
+                      <span className="p-tag p-tag-success">
+                        ✓ {String(item.chosenLabel ?? item.chosenValue ?? "Answered")}
+                      </span>
+                    ) : (
+                      <span
+                        className={`p-tag ${
+                          urgency === "blocking"
+                            ? "p-tag-danger"
+                            : urgency === "recommended"
+                              ? "p-tag-warning"
+                              : ""
+                        }`}
+                      >
+                        {urgency}
+                      </span>
+                    )}
+                    {staged && <span className="p-tag p-tag-info">STAGED</span>}
+                  </div>
+                </div>
+
+                {context && <div className="p-triage-summary">{context}</div>}
+
+                {!resolved && options.length > 0 && (
+                  <div className="p-option-grid">
+                    {options.map((opt) => {
+                      const active = staged?.choice === opt.value;
+                      const isRec = recVal === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={disabled}
+                          className={`p-option-tile ${active ? "selected" : ""}`}
+                          onClick={() => {
+                            if (active) {
+                              onUnstageResponse?.(id);
+                            } else {
+                              onStageResponse?.({
+                                id,
+                                aspect: "decision",
+                                title: question,
+                                choice: opt.value,
+                                choiceLabel: opt.label,
+                                note: notes[id]?.trim() || staged?.note,
+                                stateKey: sKey,
+                              });
+                            }
+                          }}
+                        >
+                          <div className="p-option-top">
+                            <span className="p-option-label">
+                              {active ? `✓ ${opt.label}` : opt.label}
+                            </span>
+                            {isRec && <span className="p-mini-tag rec">REC</span>}
+                          </div>
+                          {opt.hint && <div className="p-option-hint">{opt.hint}</div>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {!resolved && allowNote && (
+                  <div className="p-decision-note-row">
+                    <input
+                      className="p-input p-input-sm"
+                      type="text"
+                      disabled={disabled}
+                      placeholder="Optional nuance or custom answer..."
+                      value={notes[id] ?? staged?.note ?? ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNotes((p) => ({ ...p, [id]: val }));
+                        if (staged) {
+                          onStageResponse?.({
+                            ...staged,
+                            note: val.trim() || undefined,
+                          });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const noteVal = (notes[id] ?? "").trim();
+                          if (!noteVal) return;
+                          onStageResponse?.({
+                            id,
+                            aspect: "decision",
+                            title: question,
+                            choice: staged?.choice,
+                            choiceLabel: staged?.choiceLabel,
+                            note: noteVal,
+                            stateKey: sKey,
+                          });
+                        }
+                      }}
+                    />
+                    {!staged && (notes[id] ?? "").trim() && (
+                      <button
+                        type="button"
+                        className="p-btn p-btn-sm"
+                        disabled={disabled}
+                        onClick={() => {
+                          const noteVal = (notes[id] ?? "").trim();
+                          if (!noteVal) return;
+                          onStageResponse?.({
+                            id,
+                            aspect: "decision",
+                            title: question,
+                            note: noteVal,
+                            stateKey: sKey,
+                          });
+                        }}
+                      >
+                        Stage
+                      </button>
+                    )}
+                    {staged && onSendSingleResponse && (
+                      <button
+                        type="button"
+                        className="p-btn p-btn-sm p-btn-primary"
+                        disabled={disabled}
+                        onClick={() => void onSendSingleResponse(staged)}
+                      >
+                        Send now
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BlastRadiusNodeView({
+  node,
+  state,
+  disabled,
+  stagedResponses,
+  onStageResponse,
+  onUnstageResponse,
+}: NodeViewProps & { node: Extract<ScreenNode, { type: "blast_radius" }> }) {
+  const raw = getByPath(state, node.data);
+  const isObj = typeof raw === "object" && raw !== null && !Array.isArray(raw);
+  const summary = isObj && (raw as Record<string, unknown>).summary
+    ? String((raw as Record<string, unknown>).summary)
+    : undefined;
+  const rawEntries = Array.isArray(raw)
+    ? (raw as Array<Record<string, unknown>>)
+    : isObj && Array.isArray((raw as Record<string, unknown>).entries)
+      ? ((raw as Record<string, unknown>).entries as Array<Record<string, unknown>>)
+      : [];
+
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [replyOpen, setReplyOpen] = useState<Record<string, boolean>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const sKey = rootStateKey(node.data);
+
+  const sorted = useMemo(() => {
+    return [...rawEntries].sort((a, b) => {
+      const ra = SEVERITY_RANK[String(a.impact ?? "low").toLowerCase()] ?? 3;
+      const rb = SEVERITY_RANK[String(b.impact ?? "low").toLowerCase()] ?? 3;
+      return ra - rb;
+    });
+  }, [rawEntries]);
+
+  return (
+    <div className="p-card">
+      <div className="p-card-header">
+        <div className="p-card-title-row">
+          <h4 className="p-card-title">{node.label ?? "Blast Radius & Impact"}</h4>
+          <span className="p-tag">{sorted.length} areas</span>
+        </div>
+      </div>
+      {summary && <p className="p-card-desc">{summary}</p>}
+
+      {sorted.length === 0 ? (
+        <p className="p-card-desc">{node.emptyText ?? "No cross-cutting changes recorded."}</p>
+      ) : (
+        <div className="p-blast-list">
+          {sorted.map((entry, idx) => {
+            const id = String(entry.id ?? `br-${idx}`);
+            const area = String(entry.area ?? entry.module ?? entry.path ?? id);
+            const impact = String(entry.impact ?? "medium").toLowerCase();
+            const tone = severityTone(impact);
+            const change = String(entry.change ?? entry.summary ?? "");
+            const affects = Array.isArray(entry.affects) ? entry.affects.map(String) : [];
+            const detail = entry.detail ? String(entry.detail) : undefined;
+            const verified = entry.verified;
+            const staged = stagedResponses[id];
+
+            return (
+              <div key={id} className={`p-blast-row rail-${tone} ${staged ? "staged" : ""}`}>
+                <div className="p-triage-top">
+                  <div className="p-triage-title-wrap">
+                    <span className={`p-tag p-tag-${tone}`}>{impact}</span>
+                    <span className="p-cell-code">{area}</span>
+                    {verified === true && <span className="p-tag p-tag-success">verified</span>}
+                    {verified === false && <span className="p-tag p-tag-warning">unverified</span>}
+                    {staged && <span className="p-tag p-tag-info">STAGED</span>}
+                  </div>
+                  <div className="p-triage-meta-btns">
+                    {detail && (
+                      <button
+                        type="button"
+                        className="p-link-btn"
+                        onClick={() => setExpanded((p) => ({ ...p, [id]: !p[id] }))}
+                      >
+                        {expanded[id] ? "Hide" : "Details"}
+                      </button>
+                    )}
+                    {staged ? (
+                      <button
+                        type="button"
+                        className="p-link-btn"
+                        onClick={() => onUnstageResponse?.(id)}
+                      >
+                        Unstage
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="p-link-btn"
+                        disabled={disabled}
+                        onClick={() => setReplyOpen((p) => ({ ...p, [id]: !p[id] }))}
+                      >
+                        {replyOpen[id] ? "Close" : "Respond"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {change && <div className="p-triage-summary">{change}</div>}
+
+                {affects.length > 0 && (
+                  <div className="p-chip-row">
+                    <span className="p-eyebrow" style={{ fontSize: 10 }}>
+                      Affects:
+                    </span>
+                    {affects.map((a) => (
+                      <span key={a} className="p-mini-tag mono">
+                        {a}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {expanded[id] && detail && (
+                  <div className="p-detail-well">
+                    <MarkdownView content={detail} />
+                  </div>
+                )}
+
+                {replyOpen[id] && (
+                  <div className="p-inline-reply-box">
+                    <input
+                      className="p-input p-input-sm"
+                      type="text"
+                      disabled={disabled}
+                      placeholder={`Note / constraint on ${area}...`}
+                      value={drafts[id] ?? ""}
+                      onChange={(e) => setDrafts((p) => ({ ...p, [id]: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const note = (drafts[id] ?? "").trim();
+                          if (!note) return;
+                          onStageResponse?.({
+                            id,
+                            aspect: "blast_radius",
+                            title: area,
+                            note,
+                            stateKey: sKey,
+                          });
+                          setReplyOpen((p) => ({ ...p, [id]: false }));
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="p-btn p-btn-sm p-btn-primary"
+                      disabled={disabled || !(drafts[id] ?? "").trim()}
+                      onClick={() => {
+                        const note = (drafts[id] ?? "").trim();
+                        if (!note) return;
+                        onStageResponse?.({
+                          id,
+                          aspect: "blast_radius",
+                          title: area,
+                          note,
+                          stateKey: sKey,
+                        });
+                        setReplyOpen((p) => ({ ...p, [id]: false }));
+                      }}
+                    >
+                      Stage
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

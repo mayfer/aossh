@@ -8,7 +8,7 @@ import {
   createRemoteCodingToolDefinitions,
   createRemoteReadOnlyToolDefinitions,
 } from "../src/harness/remote-ops.ts";
-import type { BridgeServerMessage } from "../src/shared/schema.ts";
+import { ScreenSchema, type BridgeServerMessage } from "../src/shared/schema.ts";
 import { LocalTransport } from "../src/transport/local.ts";
 
 const cleanupFns: Array<() => Promise<void>> = [];
@@ -224,6 +224,131 @@ describe("Pi Meta-Harness remote operations & runtime", () => {
     expect((await waitAck("r2")).ok).toBe(true);
     expect(aborted).toEqual([{ appId: "steer-app", target: "worker" }]);
 
+    // Seed a decision & triage state file and verify multi-aspect send_targeted_responses!
+    await bridge.store.writeStateKey("steer-app", "decisions", {
+      items: [
+        { id: "dec-1", question: "Migration mode?", options: [{ value: "lazy", label: "Lazy" }], resolved: false },
+      ],
+    });
+    await bridge.store.writeStateKey("steer-app", "risks", {
+      items: [
+        { id: "sec-1", title: "Hardcoded dev secret", severity: "critical", status: "open" },
+      ],
+    });
+
+    ws.send(
+      JSON.stringify({
+        type: "send_targeted_responses",
+        requestId: "r3",
+        appId: "steer-app",
+        responses: [
+          {
+            id: "sec-1",
+            aspect: "security",
+            title: "Hardcoded dev secret",
+            choice: "fix_now",
+            choiceLabel: "Remove fallback now",
+            stateKey: "risks",
+          },
+          {
+            id: "dec-1",
+            aspect: "decision",
+            title: "Migration mode?",
+            choice: "lazy",
+            choiceLabel: "Lazy",
+            note: "Add metric counter",
+            stateKey: "decisions",
+          },
+          {
+            id: "br-2",
+            aspect: "blast_radius",
+            title: "src/auth/middleware.ts",
+            note: "Do not break /admin legacy header",
+          },
+        ],
+        note: "Run full test suite after applying",
+      }),
+    );
+
+    expect((await waitAck("r3")).ok).toBe(true);
+
+    // Verify formatted multi-aspect directive arrived in inbox.jsonl
+    const inbox = await bridge.store.readInboxFromOffset("steer-app", 0);
+    const batchItem = inbox.items.find((i) => i.action === "targeted_responses");
+    expect(batchItem).toBeDefined();
+    expect(batchItem!.text).toContain("[Targeted Responses (3 aspects)]");
+    expect(batchItem!.text).toContain("Remove fallback now");
+    expect(batchItem!.text).toContain("Add metric counter");
+    expect(batchItem!.text).toContain("Do not break /admin legacy header");
+    expect(batchItem!.text).toContain("Run full test suite after applying");
+
+    // Verify optimistic state updates marked matching items resolved/accepted!
+    const decState = (await bridge.store.readStateKey("steer-app", "decisions")) as {
+      items: Array<{ id: string; resolved?: boolean; chosenValue?: string; userNote?: string }>;
+    };
+    expect(decState.items[0]?.resolved).toBe(true);
+    expect(decState.items[0]?.chosenValue).toBe("lazy");
+    expect(decState.items[0]?.userNote).toBe("Add metric counter");
+
+    const riskState = (await bridge.store.readStateKey("steer-app", "risks")) as {
+      items: Array<{ id: string; status?: string; chosenLabel?: string }>;
+    };
+    expect(riskState.items[0]?.status).toBe("accepted");
+    expect(riskState.items[0]?.chosenLabel).toBe("Remove fallback now");
+
+    // Verify save_project_template works cleanly
+    ws.send(JSON.stringify({ type: "save_project_template", requestId: "r4", appId: "steer-app" }));
+    expect((await waitAck("r4")).ok).toBe(true);
+
     ws.close();
+  });
+
+  test("parses opinionated attention primitives and shares AttentionProfile across threads in same workspace", async () => {
+    const parsed = ScreenSchema.parse({
+      schemaVersion: 1,
+      title: "Auth Audit",
+      stateKeys: ["brief", "risks", "decisions", "impact"],
+      components: [
+        { type: "triage_list", label: "Security & Blockers", category: "security", data: "risks.items" },
+        { type: "decision_list", label: "Decisions Needed", data: "decisions.items" },
+        { type: "blast_radius", label: "Blast Radius", data: "impact" },
+        { type: "brief", label: "TL;DR", data: "brief" },
+      ],
+    });
+    expect(parsed.components.length).toBe(4);
+
+    const root = await fs.mkdtemp(path.join(process.cwd(), ".aossh-profile-test-"));
+    cleanupFns.push(() => fs.rm(root, { recursive: true, force: true }));
+    const transport = new LocalTransport({ baseDir: root, pollIntervalMs: 80 });
+    await transport.ensureConnected();
+    cleanupFns.push(() => transport.close());
+
+    const store = new AppStore(transport);
+    const sharedWorkspace = "/srv/apps/sweetgrass";
+
+    await store.createApp({ appId: "thread-1", title: "Thread 1", workspaceCwd: sharedWorkspace });
+    await store.updateProfile("thread-1", (cur) => ({
+      ...cur,
+      userSignals: ["Always isolate security warnings at top", "Prefer 1-line blast radius summaries"],
+      dismissedPatterns: ["Speculative 4-column metric grids"],
+      earnedLenses: [
+        {
+          id: "sec",
+          kind: "triage_list",
+          title: "Security Alerts",
+          reason: "Found hardcoded dev JWT fallback",
+          addedAtRev: 1,
+        },
+      ],
+    }));
+
+    // Create a brand-new thread in the SAME workspace -> should automatically inherit userSignals & dismissedPatterns!
+    await store.createApp({ appId: "thread-2", title: "Thread 2", workspaceCwd: sharedWorkspace });
+    const prof2 = await store.readProfile("thread-2");
+    expect(prof2.userSignals).toContain("Always isolate security warnings at top");
+    expect(prof2.userSignals).toContain("Prefer 1-line blast radius summaries");
+    expect(prof2.dismissedPatterns).toContain("Speculative 4-column metric grids");
+    // Earned lenses are thread-specific so new thread starts clean at Rev 0!
+    expect(prof2.earnedLenses).toEqual([]);
   });
 });

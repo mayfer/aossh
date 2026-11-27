@@ -1,16 +1,21 @@
+import crypto from "node:crypto";
 import {
   AppActivityStateSchema,
+  AttentionProfileSchema,
   ContractSchema,
   defaultActivityState,
+  defaultAttentionProfile,
   InboxItemSchema,
   ManifestSchema,
   PresenterChatMessageSchema,
   ScreenSchema,
+  TargetedResponseSchema,
   WorkEventSchema,
   type ActionExecutionResult,
   type AppActivityState,
   type AppSnapshot,
   type AppSummary,
+  type AttentionProfile,
   type Contract,
   type CoordinationMode,
   type InboxItem,
@@ -18,6 +23,7 @@ import {
   type PresenterChatMessage,
   type Screen,
   type StateMutationSpec,
+  type TargetedResponse,
   type WorkEvent,
 } from "../shared/schema.ts";
 import { applyStateMutation } from "../shared/bindings.ts";
@@ -81,6 +87,18 @@ export class AppStore {
 
   presenterChatPath(appId: string): string {
     return `${this.appDir(appId)}/presenter_chat.jsonl`;
+  }
+
+  profilePath(appId: string): string {
+    return `${this.appDir(appId)}/profile.json`;
+  }
+
+  projectProfilePath(workspaceCwd: string): string {
+    const normalized = workspaceCwd.replace(/\/+$/, "") || "/";
+    const base = normalized.split("/").filter(Boolean).pop() ?? "root";
+    const slug = slugifyAppId(base).slice(0, 24);
+    const hash = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 10);
+    return `projects/${slug}-${hash}/profile.json`;
   }
 
   statePath(appId: string, stateKey: string): string {
@@ -156,12 +174,227 @@ export class AppStore {
       this.manifestPath(appId),
       JSON.stringify(manifest, null, 2) + "\n",
     );
+
+    // Seed this thread's attention profile from the workspace-level project profile if one exists
+    if (manifest.workspaceCwd) {
+      const shared = await this.readProjectProfile(manifest.workspaceCwd);
+      if (shared && (shared.userSignals.length > 0 || shared.dismissedPatterns.length > 0)) {
+        const seeded: AttentionProfile = {
+          schemaVersion: 1,
+          workspaceCwd: manifest.workspaceCwd,
+          userSignals: [...shared.userSignals],
+          dismissedPatterns: [...shared.dismissedPatterns],
+          earnedLenses: [],
+          projectTemplateSummary: shared.projectTemplateSummary,
+          updatedAt: new Date().toISOString(),
+        };
+        await this.transport.writeFileAtomic(
+          this.profilePath(appId),
+          JSON.stringify(seeded, null, 2) + "\n",
+        );
+      }
+    }
+
     await this.appendEvent(appId, {
       type: "system",
       level: "info",
-      message: `Initialized app "${manifest.title}" (${appId}) in ${manifest.mode} mode. Waiting for initial prompt.`,
+      message: `Initialized "${manifest.title}" (${appId}) in ${manifest.mode} mode. Starting in clean chat — surfaces will appear progressively only as needed.`,
     });
     return manifest;
+  }
+
+  async readProjectProfile(workspaceCwd: string): Promise<AttentionProfile | null> {
+    const raw = await this.transport.readFile(this.projectProfilePath(workspaceCwd));
+    if (!raw) return null;
+    try {
+      return AttentionProfileSchema.parse(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  async readProfile(appId: string): Promise<AttentionProfile> {
+    const raw = await this.transport.readFile(this.profilePath(appId));
+    if (raw) {
+      try {
+        return AttentionProfileSchema.parse(JSON.parse(raw));
+      } catch {
+        // fall through
+      }
+    }
+    const manifest = await this.readManifest(appId).catch(() => null);
+    if (manifest?.workspaceCwd) {
+      const shared = await this.readProjectProfile(manifest.workspaceCwd);
+      if (shared) {
+        return {
+          ...shared,
+          earnedLenses: [],
+        };
+      }
+    }
+    return defaultAttentionProfile(manifest?.workspaceCwd);
+  }
+
+  async updateProfile(
+    appId: string,
+    updater: (current: AttentionProfile) => AttentionProfile,
+  ): Promise<AttentionProfile> {
+    return this.withStateLock(`__profile__:${appId}`, async () => {
+      const current = await this.readProfile(appId);
+      const manifest = await this.readManifest(appId).catch(() => null);
+      const updated = AttentionProfileSchema.parse({
+        ...updater(current),
+        schemaVersion: 1,
+        workspaceCwd: current.workspaceCwd ?? manifest?.workspaceCwd,
+        updatedAt: new Date().toISOString(),
+      });
+      await this.transport.writeFileAtomic(
+        this.profilePath(appId),
+        JSON.stringify(updated, null, 2) + "\n",
+      );
+
+      // Propagate learned user psychology & dismissed patterns to workspace-level project profile
+      const cwd = updated.workspaceCwd;
+      if (cwd) {
+        const projPath = this.projectProfilePath(cwd);
+        const existingProj = (await this.readProjectProfile(cwd)) ?? defaultAttentionProfile(cwd);
+        const mergeUniq = (a: string[], b: string[]) =>
+          Array.from(new Set([...a, ...b])).slice(-40);
+        const nextProj: AttentionProfile = AttentionProfileSchema.parse({
+          ...existingProj,
+          workspaceCwd: cwd,
+          userSignals: mergeUniq(existingProj.userSignals, updated.userSignals),
+          dismissedPatterns: mergeUniq(existingProj.dismissedPatterns, updated.dismissedPatterns),
+          projectTemplateSummary:
+            updated.projectTemplateSummary ?? existingProj.projectTemplateSummary,
+          updatedAt: new Date().toISOString(),
+        });
+        await this.transport.writeFileAtomic(projPath, JSON.stringify(nextProj, null, 2) + "\n");
+      }
+      return updated;
+    });
+  }
+
+  async saveProjectTemplate(appId: string): Promise<AttentionProfile> {
+    const manifest = await this.readManifest(appId);
+    if (!manifest) throw new Error(`App "${appId}" not found`);
+    const rev = manifest.revision > 0 ? await this.readRevision(appId, manifest.revision) : null;
+    const summary =
+      rev && !("error" in rev)
+        ? `Saved from "${manifest.title}" rev ${manifest.revision}: ${rev.contract.summary}`
+        : `Saved attention preferences from "${manifest.title}"`;
+    return this.updateProfile(appId, (cur) => ({
+      ...cur,
+      projectTemplateSummary: summary.slice(0, 600),
+    }));
+  }
+
+  async submitTargetedResponses(
+    appId: string,
+    rawResponses: TargetedResponse[],
+    additionalNote?: string,
+  ): Promise<{ formattedText: string; updatedState: boolean }> {
+    const manifest = await this.readManifest(appId);
+    if (!manifest) throw new Error(`App "${appId}" not found`);
+    const responses = rawResponses.map((r) => TargetedResponseSchema.parse(r));
+    if (responses.length === 0 && !additionalNote?.trim()) {
+      throw new Error("No responses or note provided");
+    }
+
+    const lines: string[] = [];
+    if (responses.length > 0) {
+      lines.push(
+        `[Targeted Responses (${responses.length} ${responses.length === 1 ? "aspect" : "aspects"})]`,
+      );
+      responses.forEach((r, idx) => {
+        const parts: string[] = [];
+        if (r.choiceLabel || r.choice) {
+          parts.push(`Choice: ${r.choiceLabel ?? r.choice}`);
+        }
+        if (r.note && r.note.trim()) {
+          parts.push(`Note: ${r.note.trim()}`);
+        }
+        lines.push(
+          `${idx + 1}. [${r.aspect.toUpperCase()} · ${r.id}] ${r.title} -> ${parts.join(" | ") || "Acknowledged"}`,
+        );
+      });
+    }
+    if (additionalNote && additionalNote.trim()) {
+      if (lines.length > 0) lines.push("");
+      lines.push(additionalNote.trim());
+    }
+    const formattedText = lines.join("\n");
+
+    // Optimistically mark matching items in state files as responded/resolved so UI updates instantaneously
+    let updatedState = false;
+    const byStateKey = new Map<string, TargetedResponse[]>();
+    for (const r of responses) {
+      if (r.stateKey) {
+        const arr = byStateKey.get(r.stateKey) ?? [];
+        arr.push(r);
+        byStateKey.set(r.stateKey, arr);
+      }
+    }
+
+    const patchItemsInTree = (node: unknown, targets: Map<string, TargetedResponse>): boolean => {
+      let changed = false;
+      if (Array.isArray(node)) {
+        for (const item of node) {
+          if (item && typeof item === "object" && "id" in item) {
+            const id = String((item as Record<string, unknown>).id);
+            const hit = targets.get(id);
+            if (hit) {
+              const rec = item as Record<string, unknown>;
+              rec.resolved = true;
+              if (hit.choice !== undefined) rec.chosenValue = hit.choice;
+              if (hit.choiceLabel !== undefined) rec.chosenLabel = hit.choiceLabel;
+              if (hit.note?.trim()) rec.userNote = hit.note.trim();
+              if (!rec.status || rec.status === "open" || rec.status === "needs_input") {
+                rec.status = "accepted";
+              }
+              changed = true;
+            }
+          }
+        }
+      } else if (node && typeof node === "object") {
+        for (const val of Object.values(node as Record<string, unknown>)) {
+          if (patchItemsInTree(val, targets)) changed = true;
+        }
+      }
+      return changed;
+    };
+
+    for (const [stateKey, group] of byStateKey) {
+      const targetMap = new Map(group.map((r) => [r.id, r]));
+      await this.withStateLock(`${appId}:${stateKey}`, async () => {
+        const current = await this.readStateKey(appId, stateKey);
+        if (current && typeof current === "object") {
+          const clone = structuredClone(current);
+          if (patchItemsInTree(clone, targetMap)) {
+            await this.transport.writeFileAtomic(
+              this.statePath(appId, stateKey),
+              JSON.stringify(clone, null, 2) + "\n",
+            );
+            updatedState = true;
+          }
+        }
+      });
+    }
+
+    await this.appendEvent(appId, {
+      type: "user_prompt",
+      text: formattedText,
+      source: "form",
+    });
+    await this.appendInbox(appId, {
+      kind: "form_submit",
+      revision: manifest.revision,
+      action: "targeted_responses",
+      text: formattedText,
+      payload: { responses, note: additionalNote?.trim() || undefined },
+    });
+
+    return { formattedText, updatedState };
   }
 
   async readManifest(appId: string): Promise<Manifest | null> {
@@ -633,11 +866,12 @@ export class AppStore {
       }
     }
 
-    const [state, eventsRes, presenterChatRes, activity, inboxTail] = await Promise.all([
+    const [state, eventsRes, presenterChatRes, activity, profile, inboxTail] = await Promise.all([
       this.readState(appId),
       this.readEventsTail(appId, maxEvents),
       this.readPresenterChatTail(appId, 200),
       this.readActivity(appId),
+      this.readProfile(appId),
       this.transport.readTailLines(this.inboxPath(appId), 200),
     ]);
 
@@ -650,6 +884,7 @@ export class AppStore {
         events: eventsRes.events,
         presenterChat: presenterChatRes.messages,
         activity,
+        profile,
         inboxCount: inboxTail.lines.length,
         revisionError,
         fetchedAt: new Date().toISOString(),

@@ -40,6 +40,7 @@ export class DualAgentMetaHarness {
   private pendingPresenterDrain = false;
   private asyncTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPresenterReason: string | null = null;
+  private midTurnActivityCount = 0;
   private stopped = false;
 
   constructor(private readonly options: DualAgentMetaHarnessOptions) {
@@ -64,8 +65,41 @@ export class DualAgentMetaHarness {
     const appId = this.options.appId;
     await this.options.store.transport.ensureConnected();
 
-    const eventsInit = await this.options.store.readEventsTail(appId, 1);
+    const eventsInit = await this.options.store.readEventsTail(appId, 20);
     this.eventsOffset = eventsInit.nextOffset;
+
+    // If re-attaching to an existing app that already has agent history, fast-forward
+    // inbox offsets to EOF so we never replay old prompts on restart!
+    const hasPriorAgentHistory = eventsInit.events.some((e) => e.type !== "user_prompt");
+    if (hasPriorAgentHistory) {
+      const [inboxInit, pInboxInit] = await Promise.all([
+        this.options.store.readInboxFromOffset(appId, 0),
+        this.options.store.readPresenterInboxFromOffset(appId, 0),
+      ]);
+      this.inboxOffset = inboxInit.nextOffset;
+      this.worker.setInboxOffset(inboxInit.nextOffset);
+      this.presenterInboxOffset = pInboxInit.nextOffset;
+    }
+
+    // Clear any stale "working" / "publishing" status left behind by a prior crashed/restarted process
+    await this.options.store
+      .updateActivity(appId, (cur) => ({
+        ...cur,
+        worker:
+          cur.worker.status === "working" || cur.worker.status === "waiting_sync"
+            ? { ...cur.worker, status: "idle", detail: "Idle", updatedAt: new Date().toISOString() }
+            : cur.worker,
+        presenter:
+          cur.presenter.status === "working" || cur.presenter.status === "publishing"
+            ? {
+                ...cur.presenter,
+                status: "idle",
+                detail: "Idle",
+                updatedAt: new Date().toISOString(),
+              }
+            : cur.presenter,
+      }))
+      .catch(() => {});
 
     this.watchHandle = this.options.store.transport.watchApp(appId, (change) => {
       if (this.stopped) return;
@@ -78,7 +112,9 @@ export class DualAgentMetaHarness {
       }
     });
 
-    await Promise.all([this.drainInbox(), this.drainPresenterInbox()]);
+    if (!hasPriorAgentHistory) {
+      await Promise.all([this.drainInbox(), this.drainPresenterInbox()]);
+    }
   }
 
   async triggerPresenterSync(reason = "Manual sync requested"): Promise<Contract | null> {
@@ -149,19 +185,18 @@ export class DualAgentMetaHarness {
     }
 
     this.drainingInbox = true;
+    this.midTurnActivityCount = 0;
     try {
-      const manifest = await this.options.store.readManifest(this.options.appId);
-      if (manifest?.mode !== "sync") {
-        this.scheduleAsyncPresenter("New user prompt received");
-      }
-
+      // Do NOT trigger Presenter prematurely on prompt arrival — wait until real work
+      // happens (turn completion or substantial multi-step activity mid-turn).
       await this.worker.processOrSteer(items, {
         onTurnEnd: async () => {
+          this.midTurnActivityCount = 0;
           const current = await this.options.store.readManifest(this.options.appId);
           if (current?.mode === "sync") {
             await this.presenter.evaluateAndUpdate("Sync barrier after Worker turn");
           } else {
-            this.scheduleAsyncPresenter("Worker completed turn", 600);
+            this.scheduleAsyncPresenter("Worker completed turn", 500);
           }
         },
       });
@@ -193,18 +228,23 @@ export class DualAgentMetaHarness {
     if (events.length === 0) return;
 
     const hasFallback = events.some((e) => e.type === "op_fallback");
-    const hasSignificant = events.some(
+    const stepMilestones = events.filter(
       (e) =>
-        e.type === "user_prompt" ||
         e.type === "command_end" ||
         e.type === "action_run" ||
-        (e.type === "worker_text" && e.done),
-    );
+        (e.type === "tool_result" && (e.tool === "edit" || e.tool === "write")),
+    ).length;
 
     if (hasFallback) {
       this.scheduleAsyncPresenter("Worker emitted op_fallback — reconcile into UI", 300);
-    } else if (hasSignificant) {
-      this.scheduleAsyncPresenter("Significant Worker activity");
+    } else if (stepMilestones > 0) {
+      // Only wake Presenter mid-turn once the Worker has crossed a genuine multi-step
+      // complexity threshold (>= 3 real commands/file edits), avoiding speculative rev 1 noise.
+      this.midTurnActivityCount += stepMilestones;
+      if (this.midTurnActivityCount >= 3) {
+        this.midTurnActivityCount = 0;
+        this.scheduleAsyncPresenter("Multi-step Worker progress milestone", this.asyncDebounceMs);
+      }
     }
   }
 

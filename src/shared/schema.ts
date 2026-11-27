@@ -232,6 +232,41 @@ export type ScreenNode =
       label?: string;
       data?: string;
       content?: unknown;
+    }
+  | {
+      type: "brief";
+      id?: string;
+      label?: string;
+      data?: string;
+      headline?: unknown;
+      status?: unknown;
+      bullets?: unknown;
+      nextStep?: unknown;
+    }
+  | {
+      type: "triage_list";
+      id?: string;
+      label?: string;
+      category?: "critical" | "security" | "spec" | "bug" | "finding" | "general";
+      data: string;
+      emptyText?: string;
+      respondAction?: string;
+    }
+  | {
+      type: "decision_list";
+      id?: string;
+      label?: string;
+      data: string;
+      emptyText?: string;
+      respondAction?: string;
+    }
+  | {
+      type: "blast_radius";
+      id?: string;
+      label?: string;
+      data: string;
+      emptyText?: string;
+      respondAction?: string;
     };
 
 export const ScreenNodeSchema: z.ZodType<ScreenNode> = z.lazy(() =>
@@ -362,6 +397,43 @@ export const ScreenNodeSchema: z.ZodType<ScreenNode> = z.lazy(() =>
       label: z.string().max(120).optional(),
       data: z.string().max(200).optional(),
       content: BindableValueSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("brief"),
+      id: z.string().max(64).optional(),
+      label: z.string().max(120).optional(),
+      data: z.string().max(200).optional(),
+      headline: BindableValueSchema.optional(),
+      status: BindableValueSchema.optional(),
+      bullets: BindableValueSchema.optional(),
+      nextStep: BindableValueSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("triage_list"),
+      id: z.string().max(64).optional(),
+      label: z.string().max(120).optional(),
+      category: z
+        .enum(["critical", "security", "spec", "bug", "finding", "general"])
+        .optional(),
+      data: z.string().min(1).max(200),
+      emptyText: z.string().max(200).optional(),
+      respondAction: safeIdSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("decision_list"),
+      id: z.string().max(64).optional(),
+      label: z.string().max(120).optional(),
+      data: z.string().min(1).max(200),
+      emptyText: z.string().max(200).optional(),
+      respondAction: safeIdSchema.optional(),
+    }),
+    z.object({
+      type: z.literal("blast_radius"),
+      id: z.string().max(64).optional(),
+      label: z.string().max(120).optional(),
+      data: z.string().min(1).max(200),
+      emptyText: z.string().max(200).optional(),
+      respondAction: safeIdSchema.optional(),
     }),
   ]),
 );
@@ -639,6 +711,48 @@ export function defaultActivityState(): AppActivityState {
   };
 }
 
+export const EarnedLensSchema = z.object({
+  id: z.string().min(1).max(64),
+  kind: z.string().min(1).max(40),
+  title: z.string().min(1).max(120),
+  reason: z.string().min(1).max(300),
+  addedAtRev: z.number().int().min(0).default(1),
+});
+export type EarnedLens = z.infer<typeof EarnedLensSchema>;
+
+export const AttentionProfileSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  workspaceCwd: z.string().max(512).optional(),
+  userSignals: z.array(z.string().max(300)).default([]),
+  dismissedPatterns: z.array(z.string().max(300)).default([]),
+  earnedLenses: z.array(EarnedLensSchema).default([]),
+  projectTemplateSummary: z.string().max(600).optional(),
+  updatedAt: z.string(),
+});
+export type AttentionProfile = z.infer<typeof AttentionProfileSchema>;
+
+export function defaultAttentionProfile(workspaceCwd?: string): AttentionProfile {
+  return {
+    schemaVersion: 1,
+    workspaceCwd,
+    userSignals: [],
+    dismissedPatterns: [],
+    earnedLenses: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export const TargetedResponseSchema = z.object({
+  id: z.string().min(1).max(120),
+  aspect: z.string().min(1).max(80),
+  title: z.string().min(1).max(200),
+  choice: z.string().max(200).optional(),
+  choiceLabel: z.string().max(200).optional(),
+  note: z.string().max(2000).optional(),
+  stateKey: safeIdSchema.optional(),
+});
+export type TargetedResponse = z.infer<typeof TargetedResponseSchema>;
+
 export interface AppSummary {
   appId: string;
   title: string;
@@ -657,6 +771,7 @@ export interface AppSnapshot {
   events: WorkEvent[];
   presenterChat: PresenterChatMessage[];
   activity: AppActivityState;
+  profile: AttentionProfile;
   inboxCount: number;
   revisionError?: string;
   fetchedAt: string;
@@ -689,6 +804,18 @@ export type BridgeClientMessage =
     }
   | { type: "send_prompt"; requestId: string; appId: string; text: string }
   | { type: "send_presenter_prompt"; requestId: string; appId: string; text: string }
+  | {
+      type: "send_targeted_responses";
+      requestId: string;
+      appId: string;
+      responses: TargetedResponse[];
+      note?: string;
+    }
+  | {
+      type: "save_project_template";
+      requestId: string;
+      appId: string;
+    }
   | {
       type: "invoke_action";
       requestId: string;
@@ -723,6 +850,7 @@ export type BridgeServerMessage =
   | { type: "events_append"; appId: string; events: WorkEvent[] }
   | { type: "presenter_chat_append"; appId: string; messages: PresenterChatMessage[] }
   | { type: "activity_update"; appId: string; activity: AppActivityState }
+  | { type: "profile_update"; appId: string; profile: AttentionProfile }
   | { type: "state_update"; appId: string; state: Record<string, unknown> }
   | { type: "action_result"; result: ActionExecutionResult }
   | {

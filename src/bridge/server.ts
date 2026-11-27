@@ -839,6 +839,64 @@ export class BridgeServer {
           return;
         }
 
+        case "send_targeted_responses": {
+          assertSafeId(msg.appId, "appId");
+          const manifest = await this.store.readManifest(msg.appId);
+          if (!manifest) {
+            this.send(ws, {
+              type: "request_ack",
+              requestId: msg.requestId,
+              ok: false,
+              error: `App "${msg.appId}" not found`,
+            });
+            return;
+          }
+          if (this.options.agentAttachment) {
+            const fallbackCwd = await this.getDefaultWorkspaceCwd();
+            await this.options.agentAttachment.ensureApp(
+              msg.appId,
+              manifest.workspaceCwd ?? fallbackCwd,
+            );
+          }
+          const { updatedState } = await this.store.submitTargetedResponses(
+            msg.appId,
+            msg.responses,
+            msg.note,
+          );
+          const watcher = this.watchers.get(msg.appId);
+          if (watcher) {
+            void this.refreshEventsForWatcher(watcher);
+            if (updatedState) void this.refreshStateForWatcher(watcher);
+          }
+          if (this.options.agentAttachment?.notifyInbox) {
+            void this.options.agentAttachment.notifyInbox(msg.appId);
+          }
+          this.send(ws, {
+            type: "request_ack",
+            requestId: msg.requestId,
+            ok: true,
+            appId: msg.appId,
+          });
+          return;
+        }
+
+        case "save_project_template": {
+          assertSafeId(msg.appId, "appId");
+          const profile = await this.store.saveProjectTemplate(msg.appId);
+          this.broadcastApp(msg.appId, {
+            type: "profile_update",
+            appId: msg.appId,
+            profile,
+          });
+          this.send(ws, {
+            type: "request_ack",
+            requestId: msg.requestId,
+            ok: true,
+            appId: msg.appId,
+          });
+          return;
+        }
+
         case "abort_agent": {
           assertSafeId(msg.appId, "appId");
           if (!this.options.agentAttachment?.abortAgent) {

@@ -3,13 +3,19 @@ import type { AppSnapshot } from "../../shared/schema.ts";
 
 interface ContractDrawerProps {
   snapshot: AppSnapshot;
+  onSaveProjectTemplate?: () => Promise<void>;
   onClose: () => void;
 }
 
-export function ContractDrawer({ snapshot, onClose }: ContractDrawerProps) {
-  const { manifest, contract, state, activity } = snapshot;
+export function ContractDrawer({
+  snapshot,
+  onSaveProjectTemplate,
+  onClose,
+}: ContractDrawerProps) {
+  const { manifest, contract, state, activity, profile } = snapshot;
   const wStats = activity?.worker.stats;
   const pStats = activity?.presenter.stats;
+  const [savedNotice, setSavedNotice] = React.useState(false);
 
   const fmtTokens = (n?: number) => (n !== undefined ? n.toLocaleString() : "0");
   const fmtCost = (n?: number) => (n !== undefined ? `$${n.toFixed(4)}` : "$0.0000");
@@ -20,19 +26,96 @@ export function ContractDrawer({ snapshot, onClose }: ContractDrawerProps) {
         <div className="bios-modal-head">
           <div>
             <div className="bios-modal-title">
-              Presenter Contract · Rev {manifest.revision}
+              Contract &amp; Attention Profile · Rev {manifest.revision}
             </div>
             <div className="bios-modal-sub">
               {manifest.mode.toUpperCase()} · {manifest.appId}
               {manifest.workspaceCwd ? ` · ${manifest.workspaceCwd}` : ""}
             </div>
           </div>
-          <button className="bios-btn" onClick={onClose}>
-            Close
-          </button>
+          <div style={{ display: "flex", gap: 6 }}>
+            {onSaveProjectTemplate && (
+              <button
+                className="bios-btn bios-btn-accent"
+                onClick={async () => {
+                  await onSaveProjectTemplate();
+                  setSavedNotice(true);
+                }}
+              >
+                {savedNotice ? "Saved to Project" : "Save Project Seed"}
+              </button>
+            )}
+            <button className="bios-btn" onClick={onClose}>
+              Close
+            </button>
+          </div>
         </div>
 
         <div className="bios-modal-body">
+          {profile && (
+            <div className="bios-box">
+              <div className="bios-box-title">
+                LEARNED USER ATTENTION PROFILE (SHARED PER WORKSPACE)
+              </div>
+              {profile.userSignals.length === 0 &&
+              profile.earnedLenses.length === 0 &&
+              profile.dismissedPatterns.length === 0 ? (
+                <div className="bios-txt-muted">
+                  No signals learned yet. As you react to items or steer via Presenter Chat, your
+                  attention preferences accumulate here and carry across threads in this workspace.
+                </div>
+              ) : (
+                <div className="bios-list">
+                  {profile.userSignals.length > 0 && (
+                    <div className="bios-list-row">
+                      <div className="bios-txt-cyan" style={{ fontSize: 10, fontWeight: 700 }}>
+                        USER SIGNALS ({profile.userSignals.length})
+                      </div>
+                      {profile.userSignals.map((s, idx) => (
+                        <div key={idx}>• {s}</div>
+                      ))}
+                    </div>
+                  )}
+                  {profile.earnedLenses.length > 0 && (
+                    <div className="bios-list-row">
+                      <div className="bios-txt-yellow" style={{ fontSize: 10, fontWeight: 700 }}>
+                        EARNED LENSES ({profile.earnedLenses.length})
+                      </div>
+                      {profile.earnedLenses.map((l) => (
+                        <div key={l.id}>
+                          <span className="bios-tag">{l.kind}</span>{" "}
+                          <strong>{l.title}</strong>{" "}
+                          <span className="bios-txt-muted">
+                            (rev {l.addedAtRev}) — {l.reason}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {profile.dismissedPatterns.length > 0 && (
+                    <div className="bios-list-row">
+                      <div className="bios-txt-muted" style={{ fontSize: 10, fontWeight: 700 }}>
+                        AVOIDED PATTERNS
+                      </div>
+                      {profile.dismissedPatterns.map((d, idx) => (
+                        <div key={idx} className="bios-txt-muted">
+                          × {d}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {profile.projectTemplateSummary && (
+                    <div className="bios-list-row">
+                      <div className="bios-txt-green" style={{ fontSize: 10, fontWeight: 700 }}>
+                        PROJECT SEED
+                      </div>
+                      <div>{profile.projectTemplateSummary}</div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {(wStats || pStats) && (
             <div className="bios-box">
               <div className="bios-box-title">PI HARNESS TELEMETRY (TOKENS · COST · CONTEXT)</div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { WorkEvent } from "../../shared/schema.ts";
 import { MarkdownView } from "./MarkdownView.tsx";
 
@@ -6,7 +6,8 @@ interface RawStreamViewProps {
   events: WorkEvent[];
   revision: number;
   hasAgent: boolean;
-  onQuickPrompt?: (text: string) => void;
+  workerBusy?: boolean;
+  compact?: boolean;
 }
 
 type RenderEntry =
@@ -66,6 +67,19 @@ type RenderEntry =
     }
   | { kind: "tool"; id: string; ts: string; tool: string; detail: string; ok?: boolean }
   | { kind: "system"; id: string; ts: string; level: string; message: string };
+
+interface ConversationTurn {
+  id: string;
+  user?: Extract<RenderEntry, { kind: "user" }>;
+  trace: RenderEntry[];
+  assistantReplies: Array<Extract<RenderEntry, { kind: "assistant" }>>;
+  hasRunningCmd: boolean;
+  failedCmds: number;
+  cmdCount: number;
+  toolCount: number;
+  reasoningChars: number;
+  totalDurationMs: number;
+}
 
 function coalesceEvents(events: WorkEvent[]): RenderEntry[] {
   const entries: RenderEntry[] = [];
@@ -244,6 +258,72 @@ function coalesceEvents(events: WorkEvent[]): RenderEntry[] {
   return entries;
 }
 
+function groupIntoTurns(entries: RenderEntry[]): ConversationTurn[] {
+  const turns: ConversationTurn[] = [];
+  let current: ConversationTurn | null = null;
+
+  const ensureTurn = (id: string): ConversationTurn => {
+    if (!current) {
+      current = {
+        id,
+        trace: [],
+        assistantReplies: [],
+        hasRunningCmd: false,
+        failedCmds: 0,
+        cmdCount: 0,
+        toolCount: 0,
+        reasoningChars: 0,
+        totalDurationMs: 0,
+      };
+      turns.push(current);
+    }
+    return current;
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === "user") {
+      current = {
+        id: entry.id,
+        user: entry,
+        trace: [],
+        assistantReplies: [],
+        hasRunningCmd: false,
+        failedCmds: 0,
+        cmdCount: 0,
+        toolCount: 0,
+        reasoningChars: 0,
+        totalDurationMs: 0,
+      };
+      turns.push(current);
+      continue;
+    }
+
+    if (entry.kind === "system" && turns.length === 0) {
+      // Skip initial system boot notice in clean mode unless expanded in raw mode
+      continue;
+    }
+
+    const turn = ensureTurn(entry.id);
+    if (entry.kind === "assistant") {
+      turn.assistantReplies.push(entry);
+    } else {
+      turn.trace.push(entry);
+      if (entry.kind === "command") {
+        turn.cmdCount++;
+        if (entry.exitCode === undefined) turn.hasRunningCmd = true;
+        else if (entry.exitCode !== 0) turn.failedCmds++;
+        if (entry.durationMs) turn.totalDurationMs += entry.durationMs;
+      } else if (entry.kind === "tool" && entry.ok === undefined) {
+        turn.toolCount++;
+      } else if (entry.kind === "reasoning") {
+        turn.reasoningChars += entry.text.length;
+      }
+    }
+  }
+
+  return turns;
+}
+
 function formatTime(iso: string): string {
   try {
     return new Date(iso).toLocaleTimeString([], {
@@ -256,209 +336,336 @@ function formatTime(iso: string): string {
   }
 }
 
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function describeActiveStep(trace: RenderEntry[]): { title: string; tail?: string } | null {
+  for (let i = trace.length - 1; i >= 0; i--) {
+    const e = trace[i]!;
+    if (e.kind === "command") {
+      const combined = (e.stdout + (e.stderr ? `\n${e.stderr}` : "")).trim();
+      const tail = combined ? combined.split("\n").slice(-5).join("\n") : undefined;
+      return { title: `$ ${e.command}`, tail };
+    }
+    if (e.kind === "tool") {
+      return { title: `${e.tool} ${e.detail.slice(0, 100)}` };
+    }
+    if (e.kind === "reasoning") {
+      const lastLine = e.text.trim().split("\n").pop()?.slice(0, 140);
+      return { title: "Thinking...", tail: lastLine };
+    }
+  }
+  return null;
+}
+
+function renderTraceItem(entry: RenderEntry) {
+  switch (entry.kind) {
+    case "reasoning":
+      return (
+        <div key={entry.id} className="trace-item reasoning">
+          <div className="trace-item-head">
+            <span>Reasoning {!entry.done ? "(streaming)" : ""}</span>
+            <span>{formatTime(entry.ts)}</span>
+          </div>
+          <div className="trace-item-body">{entry.text}</div>
+        </div>
+      );
+
+    case "command": {
+      const done = entry.exitCode !== undefined;
+      const ok = entry.exitCode === 0;
+      return (
+        <div key={entry.id} className="trace-item command">
+          <div className="trace-cmd-head">
+            <span className="trace-cmd-text">$ {entry.command}</span>
+            <span className={`p-tag ${!done ? "p-tag-info" : ok ? "p-tag-success" : "p-tag-danger"}`}>
+              {!done ? "running" : `exit ${entry.exitCode} · ${formatDuration(entry.durationMs ?? 0)}`}
+            </span>
+          </div>
+          {(entry.stdout || entry.stderr) && (
+            <pre className="trace-cmd-out">
+              {entry.stdout}
+              {entry.stderr && <span className="trace-stderr">{entry.stderr}</span>}
+            </pre>
+          )}
+        </div>
+      );
+    }
+
+    case "tool":
+      return (
+        <div key={entry.id} className="trace-item meta">
+          <div className="trace-item-head">
+            <span>
+              {entry.tool} {entry.ok === undefined ? "call" : entry.ok ? "ok" : "error"}
+            </span>
+            <span>{formatTime(entry.ts)}</span>
+          </div>
+          <div className="trace-mono">{entry.detail}</div>
+        </div>
+      );
+
+    case "op_call":
+      return (
+        <div key={entry.id} className="trace-item meta">
+          <div className="trace-item-head">
+            <span>
+              ui op · {entry.op} (rev {entry.revision})
+            </span>
+            <span>{entry.ok ? "ok" : "err"}</span>
+          </div>
+          <div className="trace-mono">{entry.summary ?? JSON.stringify(entry.args)}</div>
+        </div>
+      );
+
+    case "op_fallback":
+      return (
+        <div key={entry.id} className="trace-item warn">
+          <div className="trace-item-head">
+            <span>
+              stale op recovered · {entry.op} (rev {entry.fromRevision ?? "?"} -&gt; {entry.activeRevision})
+            </span>
+            <span>{formatTime(entry.ts)}</span>
+          </div>
+          <div className="trace-mono">{entry.reason}</div>
+        </div>
+      );
+
+    case "action_run":
+      return (
+        <div key={entry.id} className="trace-item command">
+          <div className="trace-cmd-head">
+            <span className="trace-cmd-text">action · {entry.action}</span>
+            <span className={`p-tag ${entry.ok ? "p-tag-success" : "p-tag-danger"}`}>
+              {entry.ok ? "ok" : `exit ${entry.exitCode ?? 1}`}
+            </span>
+          </div>
+          {(entry.stdout || entry.stderr || entry.summary) && (
+            <pre className="trace-cmd-out">
+              {entry.stdout || entry.summary}
+              {entry.stderr && <span className="trace-stderr">{entry.stderr}</span>}
+            </pre>
+          )}
+        </div>
+      );
+
+    case "presenter":
+      return (
+        <div key={entry.id} className="trace-item presenter">
+          <div className="trace-item-head">
+            <span>
+              presenter · {entry.phase}
+              {entry.revision !== undefined ? ` (rev ${entry.revision})` : ""}
+            </span>
+            <span>{formatTime(entry.ts)}</span>
+          </div>
+          <div className="trace-mono">{entry.message}</div>
+        </div>
+      );
+
+    case "system":
+      return (
+        <div key={entry.id} className={`trace-item ${entry.level === "error" ? "warn" : "meta"}`}>
+          <div className="trace-mono">
+            [{formatTime(entry.ts)}] {entry.message}
+          </div>
+        </div>
+      );
+
+    default:
+      return null;
+  }
+}
+
 export function RawStreamView({
   events,
   revision,
   hasAgent,
-  onQuickPrompt,
+  workerBusy = false,
+  compact = false,
 }: RawStreamViewProps) {
+  const [viewMode, setViewMode] = useState<"clean" | "raw">("clean");
+  const [expandedTraces, setExpandedTraces] = useState<Record<string, boolean>>({});
   const entries = useMemo(() => coalesceEvents(events), [events]);
+  const turns = useMemo(() => groupIntoTurns(entries), [entries]);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
   }, [entries.length]);
 
-  const hasNonSystem = entries.some((e) => e.kind !== "system");
+  const hasConversation = turns.length > 0;
 
   return (
-    <div className="raw-stream-canvas">
-      <div className="raw-stream-stack">
-        {!hasNonSystem && revision === 0 && (
-          <div className="raw-empty">
-            <div className="raw-empty-badge">REVISION 0 · RAW WORKER STREAM</div>
-            <h3>Start with a prompt</h3>
-            <p>
-              Every Worker thought, remote command, stdout/stderr line, and reply streams here live
-              before the Presenter builds Revision 1.
+    <div className={`chat-canvas ${compact ? "compact" : ""}`}>
+      <div className="chat-header-bar">
+        <span className="p-eyebrow">
+          {revision === 0 ? "Conversation · Rev 0" : `Conversation · Live Stream`}
+        </span>
+        <div className="chat-mode-switch">
+          <button
+            type="button"
+            className={`chat-mode-btn ${viewMode === "clean" ? "active" : ""}`}
+            onClick={() => setViewMode("clean")}
+          >
+            Clean
+          </button>
+          <button
+            type="button"
+            className={`chat-mode-btn ${viewMode === "raw" ? "active" : ""}`}
+            onClick={() => setViewMode("raw")}
+          >
+            Raw ({entries.length})
+          </button>
+        </div>
+      </div>
+
+      <div className="chat-stack">
+        {!hasConversation && viewMode === "clean" && (
+          <div className="chat-empty-card">
+            <div className="p-eyebrow">READY</div>
+            <h3 className="chat-empty-title">Start working normally</h3>
+            <p className="p-card-desc">
+              Chat directly with your Pi Worker over SSH. Work traces stay neatly collapsed by
+              default, and the Presenter will only add targeted attention cards (critical risks,
+              decisions, blast radius) once real complexity earns them.
             </p>
-            {onQuickPrompt && (
-              <div className="raw-empty-actions">
-                <button
-                  className="bios-btn bios-btn-accent"
-                  onClick={() =>
-                    onQuickPrompt(
-                      "Inspect this workspace, check project health, and set up a live dashboard",
-                    )
-                  }
-                >
-                  Inspect workspace &amp; build cockpit
-                </button>
-                <button
-                  className="bios-btn"
-                  onClick={() =>
-                    onQuickPrompt(
-                      "Audit the environment and present a quick form so I can pick next priorities",
-                    )
-                  }
-                >
-                  Audit &amp; ask priorities via form
-                </button>
-              </div>
-            )}
             {!hasAgent && (
-              <p className="raw-empty-note">
+              <p className="p-field-help">
                 No built-in agent attached — prompts append to inbox.jsonl for external agents.
               </p>
             )}
           </div>
         )}
 
-        {entries.map((entry) => {
-          switch (entry.kind) {
-            case "user":
-              return (
-                <div key={entry.id} className="raw-entry user">
-                  <div className="raw-entry-head">
-                    <span>USER // {entry.source.toUpperCase()}</span>
-                    <span>{formatTime(entry.ts)}</span>
-                  </div>
-                  <div className="raw-entry-text">{entry.text}</div>
-                </div>
-              );
+        {viewMode === "clean"
+          ? turns.map((turn, idx) => {
+              const isLatest = idx === turns.length - 1;
+              const isTurnActive =
+                isLatest &&
+                (workerBusy ||
+                  turn.hasRunningCmd ||
+                  turn.assistantReplies.some((a) => !a.done));
+              const isExpanded = Boolean(expandedTraces[turn.id]);
+              const activeStep = isTurnActive ? describeActiveStep(turn.trace) : null;
 
-            case "reasoning":
-              return (
-                <div key={entry.id} className="raw-entry reasoning">
-                  <div className="raw-entry-head">
-                    <span>
-                      WORKER REASONING {!entry.done ? "[STREAMING]" : ""}
-                    </span>
-                    <span>{formatTime(entry.ts)}</span>
-                  </div>
-                  <div className="raw-entry-text">{entry.text}</div>
-                </div>
-              );
+              const traceParts: string[] = [];
+              if (turn.cmdCount > 0) {
+                traceParts.push(
+                  `${turn.cmdCount} ${turn.cmdCount === 1 ? "cmd" : "cmds"}${
+                    turn.failedCmds > 0 ? ` (${turn.failedCmds} failed)` : ""
+                  }`,
+                );
+              }
+              if (turn.toolCount > 0) {
+                traceParts.push(`${turn.toolCount} ${turn.toolCount === 1 ? "tool" : "tools"}`);
+              }
+              if (turn.reasoningChars > 0) {
+                const k =
+                  turn.reasoningChars >= 1000
+                    ? `${(turn.reasoningChars / 1000).toFixed(1)}k`
+                    : `${turn.reasoningChars}`;
+                traceParts.push(`${k} reasoning`);
+              }
+              if (turn.totalDurationMs > 0) {
+                traceParts.push(formatDuration(turn.totalDurationMs));
+              }
 
-            case "assistant":
               return (
-                <div key={entry.id} className="raw-entry assistant">
-                  <div className="raw-entry-head">
-                    <span>WORKER {!entry.done ? "[STREAMING]" : ""}</span>
-                    <span>{formatTime(entry.ts)}</span>
-                  </div>
-                  <MarkdownView content={entry.text} />
-                </div>
-              );
-
-            case "command": {
-              const done = entry.exitCode !== undefined;
-              const ok = entry.exitCode === 0;
-              return (
-                <div key={entry.id} className="raw-entry command">
-                  <div className="raw-cmd-head">
-                    <span>$ {entry.command}</span>
-                    <span className={`raw-exit ${!done ? "running" : ok ? "ok" : "err"}`}>
-                      {!done
-                        ? "RUNNING"
-                        : `EXIT ${entry.exitCode} · ${entry.durationMs ?? 0}ms`}
-                    </span>
-                  </div>
-                  {(entry.stdout || entry.stderr) && (
-                    <pre className="raw-cmd-body">
-                      {entry.stdout}
-                      {entry.stderr && <span className="raw-stderr">{entry.stderr}</span>}
-                    </pre>
+                <div key={turn.id} className="chat-turn">
+                  {turn.user && (
+                    <div className="chat-user-card">
+                      <div className="chat-card-meta">
+                        <span className="p-eyebrow">
+                          {turn.user.source === "form"
+                            ? "You · Targeted Response"
+                            : turn.user.source === "action"
+                              ? "You · Action"
+                              : "You"}
+                        </span>
+                        <span className="chat-ts">{formatTime(turn.user.ts)}</span>
+                      </div>
+                      <div className="chat-user-text">{turn.user.text}</div>
+                    </div>
                   )}
-                </div>
-              );
-            }
 
-            case "op_call":
-              return (
-                <div key={entry.id} className="raw-entry meta">
-                  <div className="raw-entry-head">
-                    <span>
-                      UI OP :: {entry.op} [REV {entry.revision}]
-                    </span>
-                    <span>{entry.ok ? "OK" : "ERR"}</span>
-                  </div>
-                  <div className="raw-mono-line">
-                    {entry.summary ?? JSON.stringify(entry.args)}
-                  </div>
-                </div>
-              );
+                  {turn.trace.length > 0 && (
+                    <div className="chat-trace-wrap">
+                      <button
+                        type="button"
+                        className={`chat-trace-toggle ${turn.failedCmds > 0 ? "has-err" : ""}`}
+                        onClick={() =>
+                          setExpandedTraces((p) => ({ ...p, [turn.id]: !p[turn.id] }))
+                        }
+                      >
+                        <span className="chat-trace-left">
+                          <span>{isExpanded ? "▾" : "▸"}</span>
+                          <span>
+                            {isTurnActive ? "Working" : "Work trace"}
+                            {traceParts.length > 0 ? ` · ${traceParts.join(" · ")}` : ` · ${turn.trace.length} events`}
+                          </span>
+                        </span>
+                        <span className="chat-ts">{isExpanded ? "Hide" : "Inspect"}</span>
+                      </button>
 
-            case "op_fallback":
-              return (
-                <div key={entry.id} className="raw-entry fallback">
-                  <div className="raw-entry-head">
-                    <span>
-                      STALE OP RECOVERED :: {entry.op} (REV {entry.fromRevision ?? "?"} -&gt; REV{" "}
-                      {entry.activeRevision})
-                    </span>
-                    <span>{formatTime(entry.ts)}</span>
-                  </div>
-                  <div className="raw-mono-line">{entry.reason}</div>
-                  <pre className="raw-cmd-body">{JSON.stringify(entry.args, null, 2)}</pre>
-                </div>
-              );
+                      {!isExpanded && isTurnActive && activeStep && (
+                        <div className="chat-live-ticker">
+                          <div className="chat-live-title">{activeStep.title}</div>
+                          {activeStep.tail && (
+                            <pre className="chat-live-tail">{activeStep.tail}</pre>
+                          )}
+                        </div>
+                      )}
 
-            case "presenter":
-              return (
-                <div key={entry.id} className="raw-entry presenter">
-                  <div className="raw-entry-head">
-                    <span>
-                      PRESENTER :: {entry.phase.toUpperCase()}
-                      {entry.revision !== undefined ? ` [REV ${entry.revision}]` : ""}
-                    </span>
-                    <span>{formatTime(entry.ts)}</span>
-                  </div>
-                  <div className="raw-mono-line">{entry.message}</div>
-                </div>
-              );
-
-            case "action_run":
-              return (
-                <div key={entry.id} className="raw-entry command">
-                  <div className="raw-cmd-head">
-                    <span>
-                      GUI ACTION :: {entry.action} [REV {entry.revision}]
-                    </span>
-                    <span className={`raw-exit ${entry.ok ? "ok" : "err"}`}>
-                      {entry.ok ? "OK" : `EXIT ${entry.exitCode ?? 1}`}
-                    </span>
-                  </div>
-                  {(entry.stdout || entry.stderr || entry.summary) && (
-                    <pre className="raw-cmd-body">
-                      {entry.stdout || entry.summary}
-                      {entry.stderr && <span className="raw-stderr">{entry.stderr}</span>}
-                    </pre>
+                      {isExpanded && (
+                        <div className="chat-trace-body">
+                          {turn.trace.map((item) => renderTraceItem(item))}
+                        </div>
+                      )}
+                    </div>
                   )}
+
+                  {turn.assistantReplies.map((reply) => (
+                    <div key={reply.id} className="chat-worker-card">
+                      <div className="chat-card-meta">
+                        <span className="p-eyebrow">
+                          Worker {!reply.done ? "· Streaming" : ""}
+                        </span>
+                        <span className="chat-ts">{formatTime(reply.ts)}</span>
+                      </div>
+                      <MarkdownView content={reply.text} />
+                    </div>
+                  ))}
                 </div>
               );
-
-            case "tool":
-              return (
-                <div key={entry.id} className="raw-entry meta">
-                  <div className="raw-entry-head">
-                    <span>
-                      TOOL {entry.ok === undefined ? "CALL" : "RESULT"} :: {entry.tool}
-                    </span>
-                    <span>{formatTime(entry.ts)}</span>
+            })
+          : entries.map((entry) => {
+              if (entry.kind === "user") {
+                return (
+                  <div key={entry.id} className="chat-user-card">
+                    <div className="chat-card-meta">
+                      <span className="p-eyebrow">USER · {entry.source}</span>
+                      <span className="chat-ts">{formatTime(entry.ts)}</span>
+                    </div>
+                    <div className="chat-user-text">{entry.text}</div>
                   </div>
-                  <div className="raw-mono-line">{entry.detail}</div>
-                </div>
-              );
-
-            case "system":
-              return (
-                <div key={entry.id} className="raw-entry system">
-                  [{formatTime(entry.ts)}] {entry.message}
-                </div>
-              );
-          }
-        })}
+                );
+              }
+              if (entry.kind === "assistant") {
+                return (
+                  <div key={entry.id} className="chat-worker-card">
+                    <div className="chat-card-meta">
+                      <span className="p-eyebrow">WORKER {!entry.done ? "· STREAMING" : ""}</span>
+                      <span className="chat-ts">{formatTime(entry.ts)}</span>
+                    </div>
+                    <MarkdownView content={entry.text} />
+                  </div>
+                );
+              }
+              return renderTraceItem(entry);
+            })}
         <div ref={endRef} />
       </div>
     </div>

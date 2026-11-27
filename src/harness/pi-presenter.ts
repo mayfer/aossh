@@ -79,6 +79,28 @@ const keepCurrentUiSchema = Type.Object({
   reason: Type.String({ description: "Brief reason why no revision is needed yet" }),
 });
 
+const updateAttentionProfileSchema = Type.Object({
+  addUserSignals: Type.Optional(
+    Type.Array(Type.String(), {
+      description:
+        "Durable user psychology / attention preferences observed from chats or direct Presenter requests",
+    }),
+  ),
+  addDismissedPatterns: Type.Optional(
+    Type.Array(Type.String(), {
+      description: "UI widgets or patterns the user rejected or asked to remove",
+    }),
+  ),
+  recordEarnedLens: Type.Optional(
+    Type.Object({
+      id: Type.String(),
+      kind: Type.String(),
+      title: Type.String(),
+      reason: Type.String(),
+    }),
+  ),
+});
+
 /**
  * Isolated Presenter agent backed by Pi (`@mariozechner/pi-coding-agent` AgentSession).
  *
@@ -262,8 +284,9 @@ export class PiPresenterAgent {
     const keepCurrentUiTool: ToolDefinition<typeof keepCurrentUiSchema> = {
       name: "keep_current_ui",
       label: "keep_current_ui",
-      description: "Explicitly decide that the current GUI revision is already well-suited.",
-      promptSnippet: "Keep the current GUI revision unchanged",
+      description:
+        "Explicitly keep the current UI (including staying at Rev 0 pure chat when no extra surface is earned yet).",
+      promptSnippet: "Keep the current UI unchanged (default when chat is enough)",
       parameters: keepCurrentUiSchema,
       execute: async (_toolCallId, params) => {
         this.lastToolSummary = `Kept current UI: ${params.reason}`;
@@ -274,7 +297,44 @@ export class PiPresenterAgent {
       },
     };
 
-    return [publishRevisionTool, patchStateTool, keepCurrentUiTool];
+    const updateAttentionProfileTool: ToolDefinition<typeof updateAttentionProfileSchema> = {
+      name: "update_attention_profile",
+      label: "update_attention_profile",
+      description:
+        "Persist learned user attention psychology, dismissed UI patterns, or newly earned lenses (shared across threads in this workspace).",
+      promptSnippet: "Persist learned user attention preferences & earned lenses",
+      parameters: updateAttentionProfileSchema,
+      execute: async (_toolCallId, params) => {
+        const manifest = await this.options.store.readManifest(appId).catch(() => null);
+        const rev = manifest?.revision ?? 0;
+        const next = await this.options.store.updateProfile(appId, (cur) => {
+          const mergeUniq = (a: string[], b?: string[]) =>
+            Array.from(new Set([...a, ...(b ?? []).map((s) => s.trim()).filter(Boolean)])).slice(-40);
+          const lenses = [...cur.earnedLenses];
+          if (params.recordEarnedLens) {
+            const idx = lenses.findIndex((l) => l.id === params.recordEarnedLens!.id);
+            const entry = {
+              ...params.recordEarnedLens,
+              addedAtRev: rev,
+            };
+            if (idx >= 0) lenses[idx] = entry;
+            else lenses.push(entry);
+          }
+          return {
+            ...cur,
+            userSignals: mergeUniq(cur.userSignals, params.addUserSignals),
+            dismissedPatterns: mergeUniq(cur.dismissedPatterns, params.addDismissedPatterns),
+            earnedLenses: lenses.slice(-24),
+          };
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ok: true, profile: next }) }],
+          details: { ok: true },
+        };
+      },
+    };
+
+    return [publishRevisionTool, patchStateTool, keepCurrentUiTool, updateAttentionProfileTool];
   }
 
   private async ensureSession(): Promise<AgentSession> {
@@ -401,14 +461,35 @@ export class PiPresenterAgent {
           ].join("\n")
         : "";
 
+      const profileBlock = [
+        "## Learned User Attention Profile (workspace-shared psychology)",
+        snapshot.profile.userSignals.length > 0
+          ? `User cares about:\n${snapshot.profile.userSignals.map((s) => `- ${s}`).join("\n")}`
+          : "User signals: (none learned yet — observe carefully what the user focuses on)",
+        ...(snapshot.profile.dismissedPatterns.length > 0
+          ? [
+              `Avoid / dismissed patterns:\n${snapshot.profile.dismissedPatterns.map((s) => `- ${s}`).join("\n")}`,
+            ]
+          : []),
+        ...(snapshot.profile.earnedLenses.length > 0
+          ? [
+              `Earned lenses so far:\n${snapshot.profile.earnedLenses
+                .map((l) => `- [${l.kind}] ${l.title} (rev ${l.addedAtRev}): ${l.reason}`)
+                .join("\n")}`,
+            ]
+          : []),
+      ].join("\n");
+
       const prompt = [
         `Trigger: ${params.reason}`,
         `App: "${manifest.title}" (${manifest.appId}), mode=${manifest.mode}, current revision=${manifest.revision}, cwd=${manifest.workspaceCwd ?? this.options.workspaceCwd}`,
         "",
+        profileBlock,
+        "",
         "## Current Published Screen & Contract",
         snapshot.screen
           ? JSON.stringify({ screen: snapshot.screen, contract: snapshot.contract }, null, 2)
-          : "(Revision 0 — raw stream only. Design and publish Revision 1 if the task is clear enough to add real value!)",
+          : "(Revision 0 — clean chat only. Stay at Rev 0 via `keep_current_ui` unless genuine complexity, risks, decisions, or blast radius earned a surgical card!)",
         "",
         "## Current State Files",
         Object.keys(snapshot.state).length > 0
@@ -422,7 +503,7 @@ export class PiPresenterAgent {
         condensedEvents || "(no events yet)",
         directSection,
         "",
-        "Inspect workspace files if helpful (`read`, `ls`, `find`, `grep`), then call `publish_revision`, `patch_state`, or `keep_current_ui`.",
+        "Remember: earn every pixel! Call `keep_current_ui` if chat is already optimal, `patch_state` if only data changed, or `publish_revision` to add ONLY the 1–2 earned surfaces warranted right now. Call `update_attention_profile` if you learned a durable user preference.",
       ].join("\n");
 
       await session.prompt(prompt);
@@ -506,6 +587,7 @@ function collectScreenActionRefs(nodes: unknown[]): string[] {
   const walk = (node: Record<string, unknown>) => {
     if (typeof node.action === "string") refs.add(node.action);
     if (typeof node.toggleAction === "string") refs.add(node.toggleAction);
+    if (typeof node.respondAction === "string") refs.add(node.respondAction);
     if (Array.isArray(node.actions)) {
       for (const a of node.actions) {
         if (
@@ -607,6 +689,14 @@ function condenseEventsForPresenter(events: WorkEvent[]): string {
         lines.push(
           `OP_FALLBACK [MUST RECONCILE!] op="${evt.op}" fromRev=${evt.fromRevision ?? "?"} activeRev=${evt.activeRevision} args=${JSON.stringify(evt.args).slice(0, 300)} reason=${evt.reason}`,
         );
+        break;
+      case "tool_call":
+        lines.push(`TOOL_CALL ${evt.tool}: ${evt.argsSummary.slice(0, 180)}`);
+        break;
+      case "tool_result":
+        if (!evt.ok || evt.tool === "edit" || evt.tool === "write") {
+          lines.push(`TOOL_RESULT ${evt.tool} ok=${evt.ok}: ${evt.summary.slice(0, 180)}`);
+        }
         break;
       case "action_run":
         lines.push(`GUI_ACTION rev=${evt.revision} ${evt.action} ok=${evt.ok} ${evt.summary ?? ""}`);

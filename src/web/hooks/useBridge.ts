@@ -7,6 +7,7 @@ import type {
   BridgeServerMessage,
   CoordinationMode,
   PresenterChatMessage,
+  TargetedResponse,
   WorkEvent,
 } from "../../shared/schema.ts";
 
@@ -229,6 +230,22 @@ export function useBridge() {
                 snapshot: {
                   ...prev.snapshot,
                   activity: msg.activity,
+                },
+              };
+            });
+            break;
+          }
+
+          case "profile_update": {
+            setState((prev) => {
+              if (!prev.snapshot || prev.snapshot.manifest.appId !== msg.appId) {
+                return prev;
+              }
+              return {
+                ...prev,
+                snapshot: {
+                  ...prev.snapshot,
+                  profile: msg.profile,
                 },
               };
             });
@@ -482,6 +499,44 @@ export function useBridge() {
     [sendRaw],
   );
 
+  const sendTargetedResponses = useCallback(
+    async (appId: string, responses: TargetedResponse[], note?: string) => {
+      const requestId = `tresp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      const promise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        pendingResolvers.current.set(requestId, resolve);
+      });
+      const sent = sendRaw({
+        type: "send_targeted_responses",
+        requestId,
+        appId,
+        responses,
+        note,
+      });
+      if (!sent) {
+        pendingResolvers.current.delete(requestId);
+        return { ok: false, error: "Disconnected — cannot send responses" };
+      }
+      return promise;
+    },
+    [sendRaw],
+  );
+
+  const saveProjectTemplate = useCallback(
+    async (appId: string) => {
+      const requestId = `tmpl_${Date.now().toString(36)}`;
+      const promise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        pendingResolvers.current.set(requestId, resolve);
+      });
+      const sent = sendRaw({ type: "save_project_template", requestId, appId });
+      if (!sent) {
+        pendingResolvers.current.delete(requestId);
+        return { ok: false, error: "Disconnected" };
+      }
+      return promise;
+    },
+    [sendRaw],
+  );
+
   const clearActionResult = useCallback(() => {
     setState((prev) => ({ ...prev, lastActionResult: null }));
   }, []);
@@ -492,6 +547,8 @@ export function useBridge() {
     createApp,
     sendPrompt,
     sendPresenterPrompt,
+    sendTargetedResponses,
+    saveProjectTemplate,
     invokeAction,
     setMode,
     triggerPresenterSync,
