@@ -7,7 +7,12 @@ interface ContractDrawerProps {
 }
 
 export function ContractDrawer({ snapshot, onClose }: ContractDrawerProps) {
-  const { manifest, contract, state } = snapshot;
+  const { manifest, contract, state, activity } = snapshot;
+  const wStats = activity?.worker.stats;
+  const pStats = activity?.presenter.stats;
+
+  const fmtTokens = (n?: number) => (n !== undefined ? n.toLocaleString() : "0");
+  const fmtCost = (n?: number) => (n !== undefined ? `$${n.toFixed(4)}` : "$0.0000");
 
   return (
     <div className="bios-modal-backdrop" onClick={onClose}>
@@ -28,6 +33,55 @@ export function ContractDrawer({ snapshot, onClose }: ContractDrawerProps) {
         </div>
 
         <div className="bios-modal-body">
+          {(wStats || pStats) && (
+            <div className="bios-box">
+              <div className="bios-box-title">PI HARNESS TELEMETRY (TOKENS · COST · CONTEXT)</div>
+              <div className="bios-stats-grid">
+                <div className="bios-stat-card">
+                  <div className="bios-stat-head">
+                    <span>WORKER SESSION</span>
+                    <span>{activity?.worker.status.toUpperCase()}</span>
+                  </div>
+                  <div className="bios-stat-row">
+                    <span className="bios-txt-muted">Tokens</span>
+                    <span>
+                      {fmtTokens(wStats?.totalTokens)} ({fmtTokens(wStats?.inputTokens)} in /{" "}
+                      {fmtTokens(wStats?.outputTokens)} out)
+                    </span>
+                  </div>
+                  <div className="bios-stat-row">
+                    <span className="bios-txt-muted">Cost / Context</span>
+                    <span>
+                      {fmtCost(wStats?.costUsd)}
+                      {wStats?.contextPercent != null ? ` · ${wStats.contextPercent}% ctx` : ""}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="bios-stat-card">
+                  <div className="bios-stat-head cyan">
+                    <span>PRESENTER SESSION</span>
+                    <span>{activity?.presenter.status.toUpperCase()}</span>
+                  </div>
+                  <div className="bios-stat-row">
+                    <span className="bios-txt-muted">Tokens</span>
+                    <span>
+                      {fmtTokens(pStats?.totalTokens)} ({fmtTokens(pStats?.inputTokens)} in /{" "}
+                      {fmtTokens(pStats?.outputTokens)} out)
+                    </span>
+                  </div>
+                  <div className="bios-stat-row">
+                    <span className="bios-txt-muted">Cost / Context</span>
+                    <span>
+                      {fmtCost(pStats?.costUsd)}
+                      {pStats?.contextPercent != null ? ` · ${pStats.contextPercent}% ctx` : ""}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {manifest.presenterNote && (
             <div className="bios-box">
               <div className="bios-box-title">PRESENTER NOTE</div>

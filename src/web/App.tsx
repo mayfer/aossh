@@ -25,11 +25,16 @@ export function App() {
   const [newPrompt, setNewPrompt] = useState("");
   const [creatingApp, setCreatingApp] = useState(false);
 
+  const [seenWorkerCount, setSeenWorkerCount] = useState(0);
+  const [seenPresenterCount, setSeenPresenterCount] = useState(0);
+
   const snapshot = bridge.snapshot;
   const manifest = snapshot?.manifest;
   const activity = snapshot?.activity ?? defaultActivityState();
   const isConnected = bridge.wsConnected && bridge.hostConnected;
   const hasScreen = Boolean(snapshot?.screen && (manifest?.revision ?? 0) > 0);
+  const workerEventCount = snapshot?.events.length ?? 0;
+  const presenterMsgCount = snapshot?.presenterChat.length ?? 0;
 
   // Close drawer cleanly when switching to a Rev 0 app (since Rev 0 already renders the full raw stream)
   useEffect(() => {
@@ -37,6 +42,45 @@ export function App() {
       setDrawerTab("closed");
     }
   }, [hasScreen, drawerTab]);
+
+  // Reset unread cursors when switching apps or viewing a stream
+  useEffect(() => {
+    setSeenWorkerCount(workerEventCount);
+    setSeenPresenterCount(presenterMsgCount);
+  }, [bridge.selectedAppId]);
+
+  useEffect(() => {
+    if (!hasScreen || drawerTab === "worker") {
+      setSeenWorkerCount(workerEventCount);
+    }
+  }, [hasScreen, drawerTab, workerEventCount]);
+
+  useEffect(() => {
+    if (drawerTab === "presenter") {
+      setSeenPresenterCount(presenterMsgCount);
+    }
+  }, [drawerTab, presenterMsgCount]);
+
+  // Escape closes modals first, then collapses bottom stream popover
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showNewModal) {
+        setShowNewModal(false);
+      } else if (showContract) {
+        setShowContract(false);
+      } else if (drawerTab !== "closed") {
+        setDrawerTab("closed");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showNewModal, showContract, drawerTab]);
+
+  const workerUnread =
+    hasScreen && drawerTab !== "worker" ? Math.max(0, workerEventCount - seenWorkerCount) : 0;
+  const presenterUnread =
+    drawerTab !== "presenter" ? Math.max(0, presenterMsgCount - seenPresenterCount) : 0;
 
   const workerBusy =
     activity.worker.status === "working" || activity.worker.status === "waiting_sync";
@@ -143,45 +187,71 @@ export function App() {
           {/* Two clean Agent Busy Indicators: Worker & Presenter */}
           {manifest && (
             <div className="bios-status-pair">
-              <button
-                type="button"
-                className={`bios-agent-pill ${
-                  workerBusy
-                    ? "busy-worker"
-                    : activity.worker.status === "error"
-                      ? "err"
-                      : "idle"
-                }`}
-                title={activity.worker.detail ?? "Worker status"}
-                onClick={() => (hasScreen ? toggleDrawer("worker") : undefined)}
-              >
-                <span className={workerBusy ? "bios-blink" : ""}>●</span>
-                <span>WORKER</span>
-                <span className="bios-pill-state">{workerStatusLabel}</span>
-                {workerBusy && activity.worker.detail && (
-                  <span className="bios-pill-detail">{activity.worker.detail}</span>
+              <div className="bios-agent-group">
+                <button
+                  type="button"
+                  className={`bios-agent-pill ${
+                    workerBusy
+                      ? "busy-worker"
+                      : activity.worker.status === "error"
+                        ? "err"
+                        : "idle"
+                  }`}
+                  title={activity.worker.detail ?? "Worker status"}
+                  onClick={() => (hasScreen ? toggleDrawer("worker") : undefined)}
+                >
+                  <span className={workerBusy ? "bios-blink" : ""}>●</span>
+                  <span>WORKER</span>
+                  <span className="bios-pill-state">{workerStatusLabel}</span>
+                  {workerBusy && activity.worker.detail && (
+                    <span className="bios-pill-detail">{activity.worker.detail}</span>
+                  )}
+                </button>
+                {workerBusy && bridge.agentAttached && (
+                  <button
+                    type="button"
+                    className="bios-stop-btn"
+                    disabled={!isConnected}
+                    onClick={() => void bridge.abortAgent(manifest.appId, "worker")}
+                    title="Abort current Worker turn and running command"
+                  >
+                    Stop
+                  </button>
                 )}
-              </button>
+              </div>
 
-              <button
-                type="button"
-                className={`bios-agent-pill ${
-                  presenterBusy
-                    ? "busy-presenter"
-                    : activity.presenter.status === "error"
-                      ? "err"
-                      : "idle"
-                }`}
-                title={activity.presenter.detail ?? "Presenter status"}
-                onClick={() => toggleDrawer("presenter")}
-              >
-                <span className={presenterBusy ? "bios-blink" : ""}>●</span>
-                <span>PRESENTER</span>
-                <span className="bios-pill-state">{presenterStatusLabel}</span>
-                {presenterBusy && activity.presenter.detail && (
-                  <span className="bios-pill-detail">{activity.presenter.detail}</span>
+              <div className="bios-agent-group">
+                <button
+                  type="button"
+                  className={`bios-agent-pill ${
+                    presenterBusy
+                      ? "busy-presenter"
+                      : activity.presenter.status === "error"
+                        ? "err"
+                        : "idle"
+                  }`}
+                  title={activity.presenter.detail ?? "Presenter status"}
+                  onClick={() => toggleDrawer("presenter")}
+                >
+                  <span className={presenterBusy ? "bios-blink" : ""}>●</span>
+                  <span>PRESENTER</span>
+                  <span className="bios-pill-state">{presenterStatusLabel}</span>
+                  {presenterBusy && activity.presenter.detail && (
+                    <span className="bios-pill-detail">{activity.presenter.detail}</span>
+                  )}
+                </button>
+                {presenterBusy && bridge.agentAttached && (
+                  <button
+                    type="button"
+                    className="bios-stop-btn"
+                    disabled={!isConnected}
+                    onClick={() => void bridge.abortAgent(manifest.appId, "presenter")}
+                    title="Abort current Presenter turn"
+                  >
+                    Stop
+                  </button>
                 )}
-              </button>
+              </div>
             </div>
           )}
 
@@ -453,6 +523,11 @@ export function App() {
                   ●
                 </span>
                 <span>Worker</span>
+                {workerUnread > 0 && (
+                  <span className="bios-unread-badge">
+                    {workerUnread > 99 ? "99+" : workerUnread}
+                  </span>
+                )}
                 {hasScreen && (
                   <span className="bios-caret">{drawerTab === "worker" ? "▾" : "▴"}</span>
                 )}
@@ -470,6 +545,11 @@ export function App() {
                   ●
                 </span>
                 <span>Presenter</span>
+                {presenterUnread > 0 && (
+                  <span className="bios-unread-badge cyan">
+                    {presenterUnread > 99 ? "99+" : presenterUnread}
+                  </span>
+                )}
                 <span className="bios-caret">{drawerTab === "presenter" ? "▾" : "▴"}</span>
               </button>
             </div>

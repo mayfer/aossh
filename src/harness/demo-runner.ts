@@ -3,7 +3,6 @@ import { OpDispatcher } from "../core/op-dispatcher.ts";
 import type { Contract, InboxItem, Screen } from "../shared/schema.ts";
 import { makeId } from "../shared/validation.ts";
 import type { WatchHandle } from "../transport/types.ts";
-import { WorkspaceToolbox } from "./tools.ts";
 
 export interface DemoRunnerOptions {
   store: AppStore;
@@ -16,14 +15,13 @@ export interface DemoRunnerOptions {
  *
  * Demonstrates the full lifecycle in either `async` or `sync` mode:
  * 1. Revision 0: raw streaming chat (reasoning deltas, real shell commands + stdout/stderr, assistant text).
- * 2. Revision 1: Presenter adapts & ships a tailored Workspace Readiness GUI with live ops + shell actions + interactive form.
- * 3. Revision 2: Presenter evolves the GUI mid-flight (adding Tabs, Metrics, Diagnostics table, renaming an op & aliasing another)
- *    to visibly prove late-bound aliasing AND `op_fallback` + inline contract refresh with zero lost updates!
- * 4. Bidirectional loop: reacts to ANY user prompt, form submission, or button click arriving in inbox.jsonl.
+ * 2. Revision 1: Presenter adapts & ships a tailored Workspace Cockpit with live ops + shell actions.
+ * 3. Revision 2: Presenter evolves the GUI mid-flight (Tabs, Metrics, Diagnostics table, aliased + renamed ops)
+ *    to visibly prove late-bound aliasing AND `op_fallback` + inline contract refresh with zero lost updates.
+ * 4. Bidirectional loop: reacts to user prompts, GUI form submissions, and isolated direct Presenter chat.
  */
 export class DemoAgentRunner {
   private readonly dispatcher: OpDispatcher;
-  private readonly toolbox: WorkspaceToolbox;
   private watchHandle: WatchHandle | null = null;
   private inboxOffset = 0;
   private presenterInboxOffset = 0;
@@ -35,11 +33,44 @@ export class DemoAgentRunner {
 
   constructor(private readonly options: DemoRunnerOptions) {
     this.dispatcher = new OpDispatcher(options.store);
-    this.toolbox = new WorkspaceToolbox(
-      options.store,
-      options.appId,
-      options.workspaceCwd,
-    );
+  }
+
+  private async runShellCommand(command: string): Promise<{ exitCode: number; stdout: string }> {
+    const commandId = makeId("cmd");
+    const appId = this.options.appId;
+    await this.options.store.appendEvent(appId, {
+      type: "command_start",
+      commandId,
+      command,
+      cwd: this.options.workspaceCwd,
+    });
+    const res = await this.options.store.transport.execCommand(command, {
+      cwd: this.options.workspaceCwd,
+      timeoutMs: 20_000,
+    });
+    if (res.stdout) {
+      await this.options.store.appendEvent(appId, {
+        type: "command_output",
+        commandId,
+        stream: "stdout",
+        chunk: res.stdout,
+      });
+    }
+    if (res.stderr) {
+      await this.options.store.appendEvent(appId, {
+        type: "command_output",
+        commandId,
+        stream: "stderr",
+        chunk: res.stderr,
+      });
+    }
+    await this.options.store.appendEvent(appId, {
+      type: "command_end",
+      commandId,
+      exitCode: res.exitCode,
+      durationMs: res.durationMs,
+    });
+    return { exitCode: res.exitCode, stdout: res.stdout };
   }
 
   private async setWorkerActivity(
@@ -88,8 +119,35 @@ export class DemoAgentRunner {
     await Promise.all([this.drainInbox(), this.drainPresenterInbox()]);
   }
 
+  async notifyInbox(): Promise<void> {
+    await this.drainInbox();
+  }
+
   async notifyPresenterInbox(): Promise<void> {
     await this.drainPresenterInbox();
+  }
+
+  async abortWorker(): Promise<void> {
+    await this.setWorkerActivity("idle", "Aborted by user");
+  }
+
+  async abortPresenter(): Promise<void> {
+    await this.setPresenterActivity("idle", "Aborted by user");
+  }
+
+  async triggerPresenterSync(): Promise<Contract | null> {
+    const manifest = await this.options.store.readManifest(this.options.appId);
+    if (!manifest) return null;
+    if (manifest.revision === 0) return this.publishRev1("Manual Presenter sync from Rev 0");
+    if (manifest.revision === 1) return this.publishRev2("Manual Presenter sync to Rev 2");
+    await this.options.store.appendEvent(this.options.appId, {
+      type: "presenter_status",
+      phase: "synced",
+      revision: manifest.revision,
+      message: `Presenter verified revision ${manifest.revision} is up to date.`,
+    });
+    const cur = await this.dispatcher.getCurrentContract(this.options.appId);
+    return cur.contract;
   }
 
   private async drainPresenterInbox(): Promise<void> {
@@ -136,28 +194,11 @@ export class DemoAgentRunner {
           lastRevision: nextRev,
         });
       }
+    } catch (err) {
+      if (!this.stopped) throw err;
     } finally {
       this.presenterBusy = false;
     }
-  }
-
-  async triggerPresenterSync(): Promise<Contract | null> {
-    const manifest = await this.options.store.readManifest(this.options.appId);
-    if (!manifest) return null;
-    if (manifest.revision === 0) {
-      return this.publishRev1("Manual Presenter sync from Rev 0");
-    }
-    if (manifest.revision === 1) {
-      return this.publishRev2("Manual Presenter sync to Rev 2");
-    }
-    await this.options.store.appendEvent(this.options.appId, {
-      type: "presenter_status",
-      phase: "synced",
-      revision: manifest.revision,
-      message: `Presenter verified revision ${manifest.revision} is up to date.`,
-    });
-    const cur = await this.dispatcher.getCurrentContract(this.options.appId);
-    return cur.contract;
   }
 
   private async streamReasoning(text: string): Promise<void> {
@@ -206,16 +247,20 @@ export class DemoAgentRunner {
         await this.setWorkerActivity("working", "Processing input...", true);
         await this.handleItem(item);
       }
+    } catch (err) {
+      if (!this.stopped) throw err;
     } finally {
-      await this.setWorkerActivity("idle", "Idle — ready for prompt");
+      if (!this.stopped) {
+        await this.setWorkerActivity("idle", "Idle");
+      }
       this.busy = false;
-      // Check if more items arrived while busy
-      const more = await this.options.store.readInboxFromOffset(
-        this.options.appId,
-        this.inboxOffset,
-      );
-      if (more.items.length > 0 && !this.stopped) {
-        void this.drainInbox();
+      if (!this.stopped) {
+        const more = await this.options.store
+          .readInboxFromOffset(this.options.appId, this.inboxOffset)
+          .catch(() => ({ items: [], nextOffset: this.inboxOffset }));
+        if (more.items.length > 0 && !this.stopped) {
+          void this.drainInbox();
+        }
       }
     }
   }
@@ -226,11 +271,13 @@ export class DemoAgentRunner {
 
     if (this.phase === 0) {
       this.phase = 1;
-      await this.runInitialDiscoveryAndEvolution(item.text ?? "Inspect project & set up live cockpit", mode);
+      await this.runInitialDiscoveryAndEvolution(
+        item.text ?? "Inspect project & set up live cockpit",
+        mode,
+      );
       return;
     }
 
-    // Handle follow-up GUI form submissions, action intents, or chat prompts
     if (item.kind === "form_submit") {
       await this.streamReasoning(
         `Received structured feedback from GUI form "${item.action}": ${JSON.stringify(item.payload)}. Applying user preferences and updating dashboard state.`,
@@ -262,17 +309,16 @@ export class DemoAgentRunner {
         });
       }
       await this.streamText(
-        `Got your form submission! Updated the workspace configuration (${JSON.stringify(payload)}) and logged it on the dashboard. Use any action button or prompt below to keep going.`,
+        `Got your form submission! Updated workspace configuration (${JSON.stringify(payload)}) and logged it on the dashboard.`,
       );
       return;
     }
 
-    // Follow-up prompt or action intent
     const promptText = item.text ?? JSON.stringify(item.payload ?? {});
     await this.streamReasoning(
-      `Thinking through user request: "${promptText}". I'll run a quick verification command and push updated telemetry to the active Presenter revision.`,
+      `Thinking through user request: "${promptText}". Running a quick verification command and pushing telemetry to the active Presenter revision.`,
     );
-    const cmdRes = await this.toolbox.runCommand(
+    const cmdRes = await this.runShellCommand(
       `printf 'Host: %s | Time: %s | Dir: %s\\n' "$(uname -n)" "$(date -Iseconds)" "$(pwd)"`,
     );
     const opRes = await this.dispatcher.call(this.options.appId, {
@@ -290,15 +336,14 @@ export class DemoAgentRunner {
     userPrompt: string,
     mode: "async" | "sync",
   ): Promise<void> {
-    // 1. Start at Revision 0 — user sees raw streaming reasoning + real commands!
     await this.streamReasoning(
       `User asked: "${userPrompt}". Right now we're at Revision 0 (raw streaming chat), so I'll inspect the remote environment and workspace first while streaming everything clearly.`,
     );
 
-    const sysCmd = await this.toolbox.runCommand(
+    const sysCmd = await this.runShellCommand(
       `uname -srm && printf 'CWD: %s\\n' "$(pwd)" && ls -la | head -n 15`,
     );
-    const fileCountCmd = await this.toolbox.runCommand(
+    const fileCountCmd = await this.runShellCommand(
       `find . -maxdepth 2 -not -path '*/.git*' -not -path '*/node_modules*' 2>/dev/null | wc -l`,
     );
     const fileCount = Number.parseInt(fileCountCmd.stdout.trim(), 10) || 0;
@@ -307,7 +352,6 @@ export class DemoAgentRunner {
       `Inspected the environment (${sysCmd.stdout.split("\n")[0]?.trim() || "POSIX host"}) and found **${fileCount}** entries in the workspace. Setting up live verification checks now.`,
     );
 
-    // 2. Publish Revision 1 (either synchronously at barrier or asynchronously in parallel!)
     if (mode === "sync") {
       await this.options.store.appendEvent(this.options.appId, {
         type: "system",
@@ -318,12 +362,10 @@ export class DemoAgentRunner {
       await this.publishRev1(`Initial workspace inspection (${fileCount} entries)`);
       this.workerSeenRev = 1;
     } else {
-      // Async: Presenter builds Rev 1 concurrently while Worker keeps working
       await this.publishRev1(`Initial workspace inspection (${fileCount} entries)`);
       this.workerSeenRev = 1;
     }
 
-    // 3. Worker updates Revision 1 directly via Presenter-exposed ops (0 LLM latency!)
     await this.streamReasoning(
       `Presenter published Revision 1! Calling its exposed ops (upsert_check, set_progress, append_activity) to stream progress into the GUI.`,
     );
@@ -361,27 +403,23 @@ export class DemoAgentRunner {
     });
     await Bun.sleep(1000);
 
-    // 4. Presenter evolves GUI to Revision 2 (adds Tabs, Metrics, Diagnostics Table, renames upsert_check -> record_stage)
     await this.publishRev2(
       mode === "async"
-        ? "Async evolution to multi-tab cockpit while Worker is still holding rev 1 contract"
+        ? "Async evolution to multi-tab cockpit while Worker still holds rev 1 contract"
         : "Sync barrier evolution to multi-tab cockpit (rev 2)",
     );
 
     if (mode === "async") {
-      // Demonstrate staleness protection in async mode!
       await this.streamReasoning(
         `Continuing work using my last-known Revision 1 op names ("set_progress" and "upsert_check") — even though Presenter just hot-swapped to Revision 2 in parallel!`,
       );
 
-      // (a) Backward-compatible alias: set_progress -> update_progress transparently succeeds!
       const aliasRes = await this.dispatcher.call(this.options.appId, {
         op: "set_progress",
         args: { current: 4, total: 4, status: "success", detail: "4 / 4 stages complete" },
         expectedRevision: 1,
       });
 
-      // (b) Breaking change: upsert_check was replaced by record_stage -> safe op_fallback + inline contract refresh!
       const staleRes = await this.dispatcher.call(this.options.appId, {
         op: "upsert_check",
         args: {
@@ -412,7 +450,6 @@ export class DemoAgentRunner {
         this.workerSeenRev = aliasRes.activeRevision;
       }
     } else {
-      // Sync mode: Worker already received the guaranteed-fresh Rev 2 contract at the barrier
       this.workerSeenRev = 2;
       await this.streamReasoning(
         `Sync barrier handed me Revision 2's fresh contract before resuming — calling "update_progress" and "record_stage" directly with zero stale calls.`,
@@ -441,7 +478,7 @@ export class DemoAgentRunner {
     });
 
     await this.streamText(
-      `Revision 2 cockpit is live! Try clicking **Run Live Diagnostics**, submitting the **Direction & Preferences** form, switching between **GUI / Split / Raw Stream**, or toggling **ASYNC / SYNC** mode in the header.`,
+      `Revision 2 cockpit is live! Try clicking **Run Live Diagnostics**, submitting the **Feedback & Steering** form, or popping open **Worker** / **Presenter** streams from the bottom dock.`,
     );
   }
 
@@ -466,16 +503,8 @@ export class DemoAgentRunner {
           type: "grid",
           columns: 2,
           children: [
-            {
-              type: "status",
-              label: "Task Status",
-              data: "overview.status",
-            },
-            {
-              type: "progress",
-              label: "Readiness Progress",
-              data: "overview.progress",
-            },
+            { type: "status", label: "Task Status", data: "overview.status" },
+            { type: "progress", label: "Readiness Progress", data: "overview.progress" },
           ],
         },
         {
@@ -561,21 +590,11 @@ export class DemoAgentRunner {
         },
       ],
       actions: [
-        {
-          name: "run_host_check",
-          description: "Run a quick POSIX host health check over SSH",
-          kind: "shell",
-          script: "run_host_check.sh",
-        },
-        {
-          name: "list_top_files",
-          description: "List workspace top-level files",
-          kind: "shell",
-          script: "list_top_files.sh",
-        },
+        { name: "run_host_check", description: "Run POSIX host check", kind: "shell", script: "run_host_check.sh" },
+        { name: "list_top_files", description: "List workspace files", kind: "shell", script: "list_top_files.sh" },
         {
           name: "toggle_check",
-          description: "Toggle a checklist item completion state",
+          description: "Toggle checklist item",
           kind: "state_patch",
           stateKey: "checks",
           mutation: "upsert_item",
@@ -604,9 +623,7 @@ export class DemoAgentRunner {
             { id: "diagnostics", label: "Run live host diagnostics", complete: false },
           ],
         },
-        activity: {
-          lines: ["[presenter] Published revision 1 from Worker stream."],
-        },
+        activity: { lines: ["[presenter] Published revision 1 from Worker stream."] },
       },
       actionScripts: {
         "run_host_check.sh": `#!/bin/sh
@@ -620,7 +637,7 @@ ls -1A | head -n 20
       },
     });
 
-    await this.setPresenterActivity("done", "Published rev 1 — up to date", {
+    await this.setPresenterActivity("done", "Published rev 1", {
       catchUp: true,
       lastRevision: published.manifest.revision,
     });
@@ -647,18 +664,14 @@ ls -1A | head -n 20
     const screen: Screen = {
       schemaVersion: 1,
       title: "Adaptive Project Cockpit",
-      subtitle: "Rev 2 — tabbed controls, live metrics, diagnostics table, and direct steering form",
+      subtitle: "Rev 2 — tabbed controls, live metrics, diagnostics table, and steering form",
       stateKeys: ["overview", "stages_v2", "metrics", "services", "activity", "brief"],
       components: [
         {
           type: "grid",
           columns: 4,
           children: [
-            {
-              type: "status",
-              label: "Agent Status",
-              data: "overview.status",
-            },
+            { type: "status", label: "Agent Status", data: "overview.status" },
             {
               type: "metric",
               label: "Stages Done",
@@ -682,11 +695,7 @@ ls -1A | head -n 20
             },
           ],
         },
-        {
-          type: "progress",
-          label: "Overall Pipeline Progress",
-          data: "overview.progress",
-        },
+        { type: "progress", label: "Overall Pipeline Progress", data: "overview.progress" },
         {
           type: "tabs",
           defaultTab: "control",
@@ -715,12 +724,7 @@ ls -1A | head -n 20
                   data: "stages_v2.items",
                   toggleAction: "toggle_stage",
                 },
-                {
-                  type: "log",
-                  label: "Live Activity Log",
-                  data: "activity.lines",
-                  maxLines: 120,
-                },
+                { type: "log", label: "Live Activity Log", data: "activity.lines", maxLines: 120 },
               ],
             },
             {
@@ -777,15 +781,9 @@ ls -1A | head -n 20
                     { key: "status", label: "Status", kind: "badge" },
                     { key: "detail", label: "Detail", kind: "text" },
                   ],
-                  rowActions: [
-                    { label: "Probe", action: "probe_target", tone: "secondary" },
-                  ],
+                  rowActions: [{ label: "Probe", action: "probe_target", tone: "secondary" }],
                 },
-                {
-                  type: "markdown",
-                  label: "Architecture Notes",
-                  data: "brief.markdown",
-                },
+                { type: "markdown", label: "Architecture Notes", data: "brief.markdown" },
               ],
             },
           ],
@@ -848,9 +846,7 @@ ls -1A | head -n 20
           mutation: "append_log",
           path: "lines",
           maxItems: 120,
-          argsSchema: {
-            line: { type: "string", required: true },
-          },
+          argsSchema: { line: { type: "string", required: true } },
         },
         {
           name: "bump_diag_runs",
@@ -862,30 +858,10 @@ ls -1A | head -n 20
         },
       ],
       actions: [
-        {
-          name: "run_diagnostics",
-          description: "Run live POSIX diagnostics script",
-          kind: "shell",
-          script: "run_diagnostics.sh",
-        },
-        {
-          name: "check_resources",
-          description: "Check disk and memory usage",
-          kind: "shell",
-          script: "check_resources.sh",
-        },
-        {
-          name: "request_summary",
-          description: "Ask Worker to summarize workspace health via inbox",
-          kind: "inbox",
-          inboxKind: "action_intent",
-        },
-        {
-          name: "submit_direction",
-          description: "Send structured form preferences to Worker inbox",
-          kind: "inbox",
-          inboxKind: "form_submit",
-        },
+        { name: "run_diagnostics", description: "Run live POSIX diagnostics", kind: "shell", script: "run_diagnostics.sh" },
+        { name: "check_resources", description: "Check disk and memory", kind: "shell", script: "check_resources.sh" },
+        { name: "request_summary", description: "Ask Worker to summarize via inbox", kind: "inbox", inboxKind: "action_intent" },
+        { name: "submit_direction", description: "Send structured form to Worker", kind: "inbox", inboxKind: "form_submit" },
         {
           name: "toggle_stage",
           description: "Toggle a pipeline stage item",
@@ -896,12 +872,7 @@ ls -1A | head -n 20
           idField: "id",
           notifyInbox: true,
         },
-        {
-          name: "probe_target",
-          description: "Probe a selected target row and notify Worker",
-          kind: "inbox",
-          inboxKind: "action_intent",
-        },
+        { name: "probe_target", description: "Probe a target row", kind: "inbox", inboxKind: "action_intent" },
       ],
     };
 
@@ -928,12 +899,12 @@ ls -1A | head -n 20
         },
         brief: {
           markdown: [
-            "### How Worker + Presenter Stay Race-Free",
+            "### Powered by the Pi Dual-Agent Meta-Harness",
             "",
             "- **Immutable revisions:** Every layout (`screen.json`) + `contract.json` + scripts lives in `revisions/000N/`.",
             "- **Atomic switch:** `manifest.json` swaps atomically via `mv` only *after* state & scripts are written.",
             "- **Staleness-proof ops:** Old aliased ops (`set_progress` → `update_progress`) keep working transparently; removed ops (`upsert_check`) safely fall back to `work/events.jsonl` and return the fresh contract inline.",
-            "- **Sync or Async:** Switch between `ASYNC` (parallel) and `SYNC` (barrier) at any time from the header.",
+            "- **Zero remote install:** Pi runs locally while executing `read`, `edit`, `write`, `bash`, `find`, `ls`, `grep` remotely over multiplexed SSH.",
           ].join("\n"),
         },
       },
@@ -952,7 +923,7 @@ free -h 2>/dev/null | head -n 2 || true
       },
     });
 
-    await this.setPresenterActivity("done", "Published rev 2 — up to date", {
+    await this.setPresenterActivity("done", "Published rev 2", {
       catchUp: true,
       lastRevision: published.manifest.revision,
     });

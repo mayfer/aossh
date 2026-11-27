@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { DemoAgentRunner } from "../src/agent/demo-runner.ts";
+import { DemoAgentRunner } from "../src/harness/demo-runner.ts";
 import { AppStore } from "../src/core/app-store.ts";
 import { LocalTransport } from "../src/transport/local.ts";
 

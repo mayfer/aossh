@@ -2,55 +2,58 @@ import type { AppStore } from "../core/app-store.ts";
 import { OpDispatcher } from "../core/op-dispatcher.ts";
 import type { Contract } from "../shared/schema.ts";
 import type { WatchHandle } from "../transport/types.ts";
-import type { LlmConfig } from "./llm.ts";
-import { PresenterAgent } from "./presenter.ts";
-import { WorkerAgent } from "./worker.ts";
+import type { ResolvedPiRuntime } from "./pi-models.ts";
+import { PiPresenterAgent } from "./pi-presenter.ts";
+import { PiWorkerAgent } from "./pi-worker.ts";
 
-export interface AgentOrchestratorOptions {
+export interface DualAgentMetaHarnessOptions {
   store: AppStore;
   appId: string;
-  workerLlm: LlmConfig;
-  presenterLlm: LlmConfig;
-  workspaceCwd?: string;
+  workerRuntime: ResolvedPiRuntime;
+  presenterRuntime: ResolvedPiRuntime;
+  workspaceCwd: string;
   asyncDebounceMs?: number;
 }
 
 /**
- * Coordinates Worker + Presenter on a single app in either `async` or `sync` mode,
- * AND runs a completely isolated direct-chat lane (`presenter_inbox.jsonl`) so the user
- * can chat directly with the Presenter without interrupting or confusing the Worker.
+ * Dual-agent Pi Meta-Harness coordinating Worker + Presenter over any Transport (SSH or local).
+ *
+ * Responsibilities (pure orchestration — Pi handles the agent loop, tools, retries & compaction):
+ * 1. Routes Worker inbox (`inbox.jsonl`) -> PiWorkerAgent (with true mid-turn steering!).
+ * 2. Routes isolated Presenter chat (`presenter_inbox.jsonl`) -> PiPresenterAgent (never interrupts Worker!).
+ * 3. Supports live-switchable `async` (parallel) and `sync` (barrier) coordination modes.
+ * 4. Exposes live abort/stop controls for either agent independently.
  */
-export class AgentOrchestrator {
+export class DualAgentMetaHarness {
   private readonly dispatcher: OpDispatcher;
-  private readonly worker: WorkerAgent;
-  private readonly presenter: PresenterAgent;
+  private readonly worker: PiWorkerAgent;
+  private readonly presenter: PiPresenterAgent;
   private readonly asyncDebounceMs: number;
 
   private watchHandle: WatchHandle | null = null;
   private inboxOffset = 0;
   private presenterInboxOffset = 0;
   private eventsOffset = 0;
-  private workerBusy = false;
-  private pendingInboxCheck = false;
-  private presenterInboxBusy = false;
-  private pendingPresenterInboxCheck = false;
+  private drainingInbox = false;
+  private pendingInboxDrain = false;
+  private drainingPresenterInbox = false;
+  private pendingPresenterDrain = false;
   private asyncTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPresenterReason: string | null = null;
-  private abortController = new AbortController();
   private stopped = false;
 
-  constructor(private readonly options: AgentOrchestratorOptions) {
+  constructor(private readonly options: DualAgentMetaHarnessOptions) {
     this.dispatcher = new OpDispatcher(options.store);
-    this.worker = new WorkerAgent({
+    this.worker = new PiWorkerAgent({
       store: options.store,
       dispatcher: this.dispatcher,
-      llm: options.workerLlm,
+      runtime: options.workerRuntime,
       appId: options.appId,
       workspaceCwd: options.workspaceCwd,
     });
-    this.presenter = new PresenterAgent({
+    this.presenter = new PiPresenterAgent({
       store: options.store,
-      llm: options.presenterLlm,
+      runtime: options.presenterRuntime,
       appId: options.appId,
       workspaceCwd: options.workspaceCwd,
     });
@@ -79,16 +82,28 @@ export class AgentOrchestrator {
   }
 
   async triggerPresenterSync(reason = "Manual sync requested"): Promise<Contract | null> {
-    return this.presenter.evaluateAndUpdate(reason, this.abortController.signal);
+    return this.presenter.evaluateAndUpdate(reason);
+  }
+
+  async notifyInbox(): Promise<void> {
+    await this.drainInbox();
   }
 
   async notifyPresenterInbox(): Promise<void> {
     await this.drainPresenterInbox();
   }
 
+  async abortWorker(): Promise<void> {
+    await this.worker.abort();
+  }
+
+  async abortPresenter(): Promise<void> {
+    await this.presenter.abort();
+  }
+
   private async drainPresenterInbox(): Promise<void> {
-    if (this.presenterInboxBusy) {
-      this.pendingPresenterInboxCheck = true;
+    if (this.drainingPresenterInbox) {
+      this.pendingPresenterDrain = true;
       return;
     }
 
@@ -99,22 +114,22 @@ export class AgentOrchestrator {
     if (items.length === 0) return;
 
     this.presenterInboxOffset = nextOffset;
-    this.presenterInboxBusy = true;
+    this.drainingPresenterInbox = true;
 
     try {
-      await this.presenter.handleDirectChat(items, this.abortController.signal);
+      await this.presenter.handleDirectChat(items);
     } finally {
-      this.presenterInboxBusy = false;
-      if (this.pendingPresenterInboxCheck && !this.stopped) {
-        this.pendingPresenterInboxCheck = false;
+      this.drainingPresenterInbox = false;
+      if (this.pendingPresenterDrain && !this.stopped) {
+        this.pendingPresenterDrain = false;
         void this.drainPresenterInbox();
       }
     }
   }
 
   private async drainInbox(): Promise<void> {
-    if (this.workerBusy) {
-      this.pendingInboxCheck = true;
+    if (this.drainingInbox && !this.worker.isStreaming) {
+      this.pendingInboxDrain = true;
       return;
     }
 
@@ -126,25 +141,25 @@ export class AgentOrchestrator {
 
     this.inboxOffset = nextOffset;
     this.worker.setInboxOffset(nextOffset);
-    this.workerBusy = true;
 
+    // If Worker is currently streaming, immediately steer Pi mid-turn!
+    if (this.worker.isStreaming) {
+      await this.worker.processOrSteer(items);
+      return;
+    }
+
+    this.drainingInbox = true;
     try {
       const manifest = await this.options.store.readManifest(this.options.appId);
-      const isSync = manifest?.mode === "sync";
-
-      if (!isSync) {
+      if (manifest?.mode !== "sync") {
         this.scheduleAsyncPresenter("New user prompt received");
       }
 
-      await this.worker.processUserItems(items, {
-        signal: this.abortController.signal,
-        onStepComplete: async () => {
+      await this.worker.processOrSteer(items, {
+        onTurnEnd: async () => {
           const current = await this.options.store.readManifest(this.options.appId);
           if (current?.mode === "sync") {
-            await this.presenter.evaluateAndUpdate(
-              "Sync barrier after Worker turn",
-              this.abortController.signal,
-            );
+            await this.presenter.evaluateAndUpdate("Sync barrier after Worker turn");
           } else {
             this.scheduleAsyncPresenter("Worker completed turn", 600);
           }
@@ -158,9 +173,9 @@ export class AgentOrchestrator {
         message: `Worker error: ${msg}`,
       });
     } finally {
-      this.workerBusy = false;
-      if (this.pendingInboxCheck && !this.stopped) {
-        this.pendingInboxCheck = false;
+      this.drainingInbox = false;
+      if (this.pendingInboxDrain && !this.stopped) {
+        this.pendingInboxDrain = false;
         void this.drainInbox();
       }
     }
@@ -201,19 +216,20 @@ export class AgentOrchestrator {
       const r = this.pendingPresenterReason ?? "Periodic async update";
       this.pendingPresenterReason = null;
       if (!this.stopped) {
-        void this.presenter.evaluateAndUpdate(r, this.abortController.signal);
+        void this.presenter.evaluateAndUpdate(r);
       }
     }, delayMs);
   }
 
   stop(): void {
     this.stopped = true;
-    this.abortController.abort();
     if (this.asyncTimer) {
       clearTimeout(this.asyncTimer);
       this.asyncTimer = null;
     }
     this.watchHandle?.close();
     this.watchHandle = null;
+    this.worker.dispose();
+    this.presenter.dispose();
   }
 }

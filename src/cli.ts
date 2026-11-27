@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 import path from "node:path";
-import { DemoAgentRunner } from "./agent/demo-runner.ts";
-import { detectLlmConfig, type ProviderKind } from "./agent/llm.ts";
-import { AgentOrchestrator } from "./agent/orchestrator.ts";
+import type { ThinkingLevel } from "@mariozechner/pi-agent-core";
 import { BridgeServer, type AgentAttachment } from "./bridge/server.ts";
 import { AppStore } from "./core/app-store.ts";
 import { OpDispatcher } from "./core/op-dispatcher.ts";
+import { DemoAgentRunner } from "./harness/demo-runner.ts";
+import { DualAgentMetaHarness } from "./harness/meta-harness.ts";
+import { hasAnyPiAuth, resolvePiRuntime } from "./harness/pi-models.ts";
 import { AosshMcpServer } from "./mcp/server.ts";
 import type { CoordinationMode } from "./shared/schema.ts";
 import { LocalTransport } from "./transport/local.ts";
@@ -146,76 +147,93 @@ Bridge & Network options:
   --tailscale                   Auto-bind to this host's Tailscale IPv4 and print MagicDNS URL
   --dev                         Allow Vite dev server origin (http://127.0.0.1:5173)
 
-Agent & LLM options:
+Agent & Pi Meta-Harness options:
   --app <id>                    App ID to preselect or create
-  --cwd <dir>                   Workspace directory on target machine
+  --cwd <dir>                   Workspace directory on target machine (defaults to remote $HOME)
   --mode <async|sync>           Coordination mode: parallel async or barrier sync (default async)
-  --agents                      Attach live LLM Worker + Presenter
+  --agents                      Attach live Pi-powered Worker + Presenter (also auto-enabled when auth exists)
+  --no-agents                   Run bridge only without attaching built-in Pi agents
   --demo                        Attach zero-API-key interactive demo Worker + Presenter
-  --provider <openrouter|anthropic|openai|gemini>
+  --provider <name>             Provider name (openrouter, anthropic, openai, google, or any Pi provider)
   --model <model>               Model for both agents (or --worker-model / --presenter-model)
+  --thinking <level>            Pi thinking level: off|minimal|low|medium|high|xhigh (default medium)
   --base-url <url>              API base URL override (OpenRouter, LM Studio, Ollama, etc.)
-  --api-key-file <path>         Read provider API key from a file (or set OPENROUTER_API_KEY_FILE etc.)
+  --api-key-file <path>         Read provider API key from a file (or set OPENROUTER_API_KEY_FILE / use ~/.pi/agent/auth.json)
   --prompt <text>               Seed an initial prompt immediately on startup
 `);
 }
 
-function buildLlmAttachment(
+function buildPiHarnessAttachment(
   store: AppStore,
   flags: Record<string, string | boolean>,
+  defaultCwd: string,
 ): AgentAttachment {
-  const provider = strFlag(flags, "provider") as ProviderKind | undefined;
+  const provider = strFlag(flags, "provider");
   const baseUrl = strFlag(flags, "base-url");
   const apiKeyFile = strFlag(flags, "api-key-file");
   const sharedModel = strFlag(flags, "model");
-  const workerLlm = detectLlmConfig("worker", {
+  const thinkingLevel = strFlag(flags, "thinking") as ThinkingLevel | undefined;
+
+  const workerRuntime = resolvePiRuntime("worker", {
     provider,
     model: strFlag(flags, "worker-model") ?? sharedModel,
     baseUrl,
     apiKeyFile,
+    thinkingLevel,
   });
-  const presenterLlm = detectLlmConfig("presenter", {
+  const presenterRuntime = resolvePiRuntime("presenter", {
     provider,
     model: strFlag(flags, "presenter-model") ?? sharedModel,
     baseUrl,
     apiKeyFile,
+    thinkingLevel,
   });
 
-  if (!workerLlm || !presenterLlm) {
+  if (!workerRuntime || !presenterRuntime) {
     throw new Error(
-      "No LLM API key detected. Set OPENROUTER_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY (or *_FILE / --api-key-file) — or run with --demo.",
+      "No Pi provider auth detected. Log into Pi (~/.pi/agent/auth.json), set OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY (or *_FILE / --api-key-file), or run with --demo.",
     );
   }
 
-  const orchestrators = new Map<string, AgentOrchestrator>();
-  const label = `${workerLlm.provider} (W:${workerLlm.model} / P:${presenterLlm.model})`;
+  const harnesses = new Map<string, DualAgentMetaHarness>();
+  const label = `pi · W:${workerRuntime.label} / P:${presenterRuntime.label}`;
 
   return {
     label,
     async ensureApp(appId, workspaceCwd) {
-      if (orchestrators.has(appId)) return;
-      const orch = new AgentOrchestrator({
+      if (harnesses.has(appId)) return;
+      const harness = new DualAgentMetaHarness({
         store,
         appId,
-        workerLlm,
-        presenterLlm,
-        workspaceCwd,
+        workerRuntime,
+        presenterRuntime,
+        workspaceCwd: workspaceCwd ?? defaultCwd,
       });
-      orchestrators.set(appId, orch);
-      await orch.start();
+      harnesses.set(appId, harness);
+      await harness.start();
     },
     async triggerPresenterSync(appId) {
-      const orch = orchestrators.get(appId);
-      if (!orch) return null;
-      return orch.triggerPresenterSync("User clicked Sync Presenter");
+      const h = harnesses.get(appId);
+      if (!h) return null;
+      return h.triggerPresenterSync("User clicked Sync UI");
+    },
+    async notifyInbox(appId) {
+      const h = harnesses.get(appId);
+      if (h) await h.notifyInbox();
     },
     async notifyPresenterInbox(appId) {
-      const orch = orchestrators.get(appId);
-      if (orch) await orch.notifyPresenterInbox();
+      const h = harnesses.get(appId);
+      if (h) await h.notifyPresenterInbox();
+    },
+    async abortAgent(appId, target) {
+      const h = harnesses.get(appId);
+      if (!h) return;
+      if (target === "worker") await h.abortWorker();
+      else await h.abortPresenter();
     },
     stopAll() {
-      for (const orch of orchestrators.values()) orch.stop();
-      orchestrators.clear();
+      for (const h of harnesses.values()) h.stop();
+      harnesses.clear();
     },
   };
 }
@@ -235,9 +253,19 @@ function buildDemoAttachment(store: AppStore): AgentAttachment {
       if (!runner) return null;
       return runner.triggerPresenterSync();
     },
+    async notifyInbox(appId) {
+      const runner = runners.get(appId);
+      if (runner) await runner.notifyInbox();
+    },
     async notifyPresenterInbox(appId) {
       const runner = runners.get(appId);
       if (runner) await runner.notifyPresenterInbox();
+    },
+    async abortAgent(appId, target) {
+      const runner = runners.get(appId);
+      if (!runner) return;
+      if (target === "worker") await runner.abortWorker();
+      else await runner.abortPresenter();
     },
     stopAll() {
       for (const r of runners.values()) r.stop();
@@ -334,6 +362,7 @@ async function main(): Promise<void> {
 
   if (command === "run") {
     await transport.ensureConnected();
+    const resolvedCwd = cwd ?? (await transport.resolveHomeDir());
     const appId = strFlag(flags, "app") ?? positionals[0] ?? "default";
     let manifest = await store.readManifest(appId);
     if (!manifest) {
@@ -341,13 +370,13 @@ async function main(): Promise<void> {
         appId,
         title: strFlag(flags, "title") ?? appId,
         mode,
-        workspaceCwd: cwd,
+        workspaceCwd: resolvedCwd,
       });
     }
     const isDemo = boolFlag(flags, "demo");
     const attachment = isDemo
       ? buildDemoAttachment(store)
-      : buildLlmAttachment(store, flags);
+      : buildPiHarnessAttachment(store, flags, resolvedCwd);
 
     const initialPrompt = strFlag(flags, "prompt");
     if (initialPrompt) {
@@ -363,7 +392,7 @@ async function main(): Promise<void> {
       });
     }
 
-    await attachment.ensureApp(appId, manifest.workspaceCwd ?? cwd);
+    await attachment.ensureApp(appId, manifest.workspaceCwd ?? resolvedCwd);
     console.error(
       `[aossh] Agent runner active on app="${appId}" (${transport.label}) mode=${manifest.mode} provider=${attachment.label}`,
     );
@@ -380,6 +409,9 @@ async function main(): Promise<void> {
   }
 
   // `serve` or `demo`
+  await transport.ensureConnected();
+  const resolvedCwd = cwd ?? (await transport.resolveHomeDir());
+
   const isDemo = command === "demo" || boolFlag(flags, "demo");
   const wantAgents =
     boolFlag(flags, "agents") ||
@@ -387,21 +419,20 @@ async function main(): Promise<void> {
     Boolean(strFlag(flags, "model")) ||
     Boolean(strFlag(flags, "worker-model")) ||
     Boolean(strFlag(flags, "presenter-model")) ||
+    Boolean(strFlag(flags, "thinking")) ||
     Boolean(strFlag(flags, "api-key-file"));
 
   let agentAttachment: AgentAttachment | undefined;
   if (isDemo) {
     agentAttachment = buildDemoAttachment(store);
   } else if (wantAgents) {
-    agentAttachment = buildLlmAttachment(store, flags);
+    agentAttachment = buildPiHarnessAttachment(store, flags, resolvedCwd);
   } else {
     const noAgents = boolFlag(flags, "no-agents");
-    if (!noAgents && detectLlmConfig("worker")) {
-      agentAttachment = buildLlmAttachment(store, flags);
+    if (!noAgents && hasAnyPiAuth()) {
+      agentAttachment = buildPiHarnessAttachment(store, flags, resolvedCwd);
     }
   }
-
-  await transport.ensureConnected();
 
   let defaultAppId = strFlag(flags, "app");
   if (!defaultAppId && isDemo) {
@@ -415,7 +446,7 @@ async function main(): Promise<void> {
         appId: defaultAppId,
         title: isDemo ? "Demo Agent Cockpit" : defaultAppId,
         mode,
-        workspaceCwd: cwd,
+        workspaceCwd: resolvedCwd,
       });
     } else if (strFlag(flags, "mode") && existing.mode !== mode) {
       await store.updateMode(defaultAppId, mode);
@@ -438,7 +469,7 @@ async function main(): Promise<void> {
 
     if (agentAttachment) {
       const m = await store.readManifest(defaultAppId);
-      await agentAttachment.ensureApp(defaultAppId, m?.workspaceCwd ?? cwd);
+      await agentAttachment.ensureApp(defaultAppId, m?.workspaceCwd ?? resolvedCwd);
     }
   }
 
@@ -469,7 +500,7 @@ async function main(): Promise<void> {
     port: portStr ? Number.parseInt(portStr, 10) : 4177,
     devCorsOrigin: boolFlag(flags, "dev") ? "http://127.0.0.1:5173" : undefined,
     defaultAppId,
-    defaultWorkspaceCwd: cwd,
+    defaultWorkspaceCwd: resolvedCwd,
     agentAttachment,
   });
 

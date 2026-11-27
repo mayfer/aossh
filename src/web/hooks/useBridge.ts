@@ -474,6 +474,14 @@ export function useBridge() {
     [sendRaw],
   );
 
+  const abortAgent = useCallback(
+    async (appId: string, target: "worker" | "presenter") => {
+      const requestId = `abort_${Date.now().toString(36)}`;
+      sendRaw({ type: "abort_agent", requestId, appId, target });
+    },
+    [sendRaw],
+  );
+
   const clearActionResult = useCallback(() => {
     setState((prev) => ({ ...prev, lastActionResult: null }));
   }, []);
@@ -487,6 +495,7 @@ export function useBridge() {
     invokeAction,
     setMode,
     triggerPresenterSync,
+    abortAgent,
     clearActionResult,
   };
 }

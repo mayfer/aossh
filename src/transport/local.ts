@@ -1,10 +1,13 @@
+import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
   AppWatchChange,
   ExecOptions,
   ExecResult,
+  PathStat,
   Transport,
   WatchHandle,
 } from "./types.ts";
@@ -27,7 +30,7 @@ export class LocalTransport implements Transport {
     const rawBase = options.baseDir ?? path.join(os.homedir(), ".aossh");
     this.baseDir = path.resolve(rawBase);
     this.label = options.label ?? `local (${this.baseDir})`;
-    this.pollIntervalMs = options.pollIntervalMs ?? 300;
+    this.pollIntervalMs = options.pollIntervalMs ?? 250;
   }
 
   isConnected(): boolean {
@@ -39,6 +42,10 @@ export class LocalTransport implements Transport {
       throw new Error("LocalTransport is closed");
     }
     await fs.mkdir(this.baseDir, { recursive: true });
+  }
+
+  async resolveHomeDir(): Promise<string> {
+    return os.homedir();
   }
 
   private resolveSafe(relPath: string): string {
@@ -97,7 +104,6 @@ export class LocalTransport implements Transport {
       handle = await fs.open(full, "r");
       const stat = await handle.stat();
       if (stat.size <= byteOffset) {
-        // Handle file truncation cleanly
         if (stat.size < byteOffset) {
           const buf = Buffer.alloc(stat.size);
           if (stat.size > 0) await handle.read(buf, 0, stat.size, 0);
@@ -150,6 +156,45 @@ export class LocalTransport implements Transport {
     }
   }
 
+  /* Arbitrary workspace path operations */
+
+  async readPathBuffer(absPath: string): Promise<Buffer> {
+    return fs.readFile(absPath);
+  }
+
+  async writePathAtomic(absPath: string, content: string | Buffer): Promise<void> {
+    await fs.mkdir(path.dirname(absPath), { recursive: true });
+    const tmp = `${absPath}.tmp.${process.pid}.${crypto.randomUUID().slice(0, 8)}`;
+    await fs.writeFile(tmp, content);
+    await fs.rename(tmp, absPath);
+  }
+
+  async pathAccess(absPath: string, mode: "r" | "rw" = "r"): Promise<void> {
+    const flags =
+      mode === "rw" ? fsConstants.R_OK | fsConstants.W_OK : fsConstants.R_OK;
+    await fs.access(absPath, flags);
+  }
+
+  async pathStat(absPath: string): Promise<PathStat> {
+    try {
+      const s = await fs.stat(absPath);
+      return { exists: true, isDirectory: s.isDirectory(), size: s.size };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return { exists: false, isDirectory: false, size: 0 };
+      }
+      throw err;
+    }
+  }
+
+  async readPathDir(absPath: string): Promise<string[]> {
+    return fs.readdir(absPath);
+  }
+
+  async mkdirpPath(absPath: string): Promise<void> {
+    await fs.mkdir(absPath, { recursive: true });
+  }
+
   async execScript(relScriptPath: string, options: ExecOptions = {}): Promise<ExecResult> {
     const full = this.resolveSafe(relScriptPath);
     return this.runProcess(["/bin/sh", full], options);
@@ -160,69 +205,118 @@ export class LocalTransport implements Transport {
   }
 
   private async runProcess(cmd: string[], options: ExecOptions): Promise<ExecResult> {
+    if (options.signal?.aborted) {
+      return {
+        exitCode: 130,
+        stdout: "",
+        stderr: "Operation aborted",
+        durationMs: 0,
+        aborted: true,
+      };
+    }
+
     const started = Date.now();
-    const timeoutMs = options.timeoutMs ?? 30_000;
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    const stdinBuf =
+      options.stdin === undefined
+        ? null
+        : typeof options.stdin === "string"
+          ? Buffer.from(options.stdin, "utf8")
+          : Buffer.from(options.stdin);
 
-    const proc = Bun.spawn(cmd, {
-      cwd: options.cwd ?? process.cwd(),
-      stdin: options.stdin !== undefined ? new TextEncoder().encode(options.stdin) : "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, ...(options.env ?? {}) },
+    return new Promise<ExecResult>((resolve) => {
+      // Spawn in its own process group (`detached: true`) so abort/timeout kills the
+      // entire descendant process tree (e.g. `sleep` or child servers) with zero orphans.
+      const child = nodeSpawn(cmd[0]!, cmd.slice(1), {
+        cwd: options.cwd ?? process.cwd(),
+        env: { ...process.env, ...(options.env ?? {}) },
+        stdio: [stdinBuf ? "pipe" : "ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+      });
+
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      let aborted = false;
+      let settled = false;
+
+      const killTree = () => {
+        if (child.pid && process.platform !== "win32") {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+            return;
+          } catch {
+            // fall through to direct kill
+          }
+        }
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      };
+
+      const finish = (code: number | null) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onAbort);
+        resolve({
+          exitCode: aborted ? 130 : timedOut ? 124 : (code ?? 1),
+          stdout,
+          stderr: aborted
+            ? `${stderr}\n[aossh] Command aborted`
+            : timedOut
+              ? `${stderr}\n[aossh] Command timed out after ${timeoutMs}ms`
+              : stderr,
+          durationMs: Date.now() - started,
+          timedOut,
+          aborted,
+        });
+      };
+
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              timedOut = true;
+              killTree();
+              finish(124);
+            }, timeoutMs)
+          : null;
+
+      const onAbort = () => {
+        aborted = true;
+        killTree();
+        finish(130);
+      };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+
+      if (stdinBuf && child.stdin) {
+        child.stdin.on("error", () => {});
+        child.stdin.end(stdinBuf);
+      }
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8");
+        stdout += text;
+        if (text) options.onStdout?.(text);
+      });
+
+      child.stderr?.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8");
+        stderr += text;
+        if (text) options.onStderr?.(text);
+      });
+
+      child.on("error", (err) => {
+        stderr += (stderr ? "\n" : "") + err.message;
+        finish(1);
+      });
+
+      child.on("close", (code) => {
+        finish(code);
+      });
     });
-
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        proc.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
-    }, timeoutMs);
-
-    const readStream = async (
-      stream: ReadableStream<Uint8Array> | null,
-      onChunk?: (chunk: string) => void,
-    ): Promise<string> => {
-      if (!stream) return "";
-      const decoder = new TextDecoder();
-      const reader = stream.getReader();
-      let acc = "";
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          const text = decoder.decode(value, { stream: true });
-          acc += text;
-          if (text) onChunk?.(text);
-        }
-        const tail = decoder.decode();
-        if (tail) {
-          acc += tail;
-          onChunk?.(tail);
-        }
-      } catch {
-        // stream closed on kill
-      }
-      return acc;
-    };
-
-    const [stdout, stderr, exitCode] = await Promise.all([
-      readStream(proc.stdout, options.onStdout),
-      readStream(proc.stderr, options.onStderr),
-      proc.exited,
-    ]);
-
-    clearTimeout(timer);
-
-    return {
-      exitCode: timedOut ? 124 : exitCode,
-      stdout,
-      stderr: timedOut ? `${stderr}\n[aossh] Command timed out after ${timeoutMs}ms` : stderr,
-      durationMs: Date.now() - started,
-      timedOut,
-    };
   }
 
   watchApp(

@@ -2,7 +2,11 @@
 
 **Every AI task gets its own live, adaptive GUI over plain SSH — with zero server-side installation.**
 
-`aossh` separates an autonomous coding session into two cleanly isolated roles — a **Worker** (doing the engineering) and a **Presenter** (designing and evolving the live GUI) — communicating purely through atomic POSIX files under `~/.aossh/apps/<app-id>/` over a single multiplexed OpenSSH `ControlMaster` connection.
+`aossh` is a **dual-agent meta-harness** built on top of the [Pi coding agent SDK](https://github.com/badlogic/pi-mono) (`@mariozechner/pi-coding-agent`). Instead of hand-rolling another LLM loop, `aossh` delegates agent execution, retries, auto-compaction, mid-turn steering, and coding tools (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) to Pi — plugging every tool directly into a hardened, zero-install SSH transport — so `aossh` can focus purely on:
+
+1. **Dual-agent coordination** (**Worker** for engineering + **Presenter** for live adaptive GUI & isolated UI chat),
+2. **Staleness-proof atomic state & contract evolution** under `~/.aossh/apps/<app-id>/`, and
+3. **A crisp browser cockpit** over a single multiplexed OpenSSH `ControlMaster`.
 
 > **Server prerequisites:** `sshd`, POSIX `/bin/sh`, and standard Unix utilities (`mkdir`, `cat`, `mv`, `chmod`, `ls`, `wc`, `tail`, `cksum`, `sleep`).
 > **No remote daemon. No Python/Node/Bun/`jq` on the server. No open remote ports or port forwarding.**
@@ -18,8 +22,8 @@ flowchart LR
     subgraph Local["Client Machine (Localhost or Tailscale)"]
         Browser["Browser UI (React)<br/>BIOS Wrapper + Minimalist Canvas"]
         Bridge["Local Bun Bridge (aossh)<br/>Token + Origin Auth · Zod Validation"]
-        Worker["Worker Agent<br/>Engineering · Commands · Files"]
-        Presenter["Presenter Agent<br/>UI Layout · Contracts · Direct UI Chat"]
+        Worker["Pi Worker Session<br/>SSH-Backed Coding Tools · Mid-Turn Steer"]
+        Presenter["Pi Presenter Session<br/>Read-Only SSH Tools · UI Publishing · Direct Chat"]
         OpDisp["OpDispatcher<br/>Late-Bound · Staleness-Proof"]
     end
 
@@ -186,23 +190,27 @@ bun run src/cli.ts demo --host <your-ssh-host> --tailscale
 
 Open the printed URL (`http://127.0.0.1:4177` locally, or the tokenized Tailscale URL remotely).
 
-### 3. Live Open-Ended Agents (Worker + Presenter)
-Point `aossh` at any project (local or remote over SSH) with **OpenRouter**, **Anthropic**, **OpenAI** (or OpenAI-compatible like Ollama / LM Studio), or **Gemini**:
+### 3. Live Open-Ended Agents (Pi Meta-Harness: Worker + Presenter)
+`aossh` automatically reuses existing Pi credentials (`~/.pi/agent/auth.json` & `~/.pi/agent/models.json`) as well as standard provider env vars (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`) or `--api-key-file`. Supports mid-turn steering, independent Worker/Presenter **Stop** abort controls, and session token/cost telemetry inside the **Contract** drawer.
 
 ```bash
-# OpenRouter (defaults to google/gemini-4-neon)
+# Zero-config if already logged into Pi (~/.pi/agent/auth.json)
+bun run src/cli.ts serve --host <your-ssh-host> --tailscale
+
+# OpenRouter (defaults to google/gemini-4-neon; supports any OpenRouter slug)
 OPENROUTER_API_KEY=... bun run src/cli.ts serve \
   --host <your-ssh-host> \
   --tailscale \
   --agents \
   --provider openrouter \
-  --model google/gemini-4-neon
+  --model google/gemini-4-neon \
+  --thinking medium
 
 # Or read the API key from a file (keeps secrets out of shell history/argv)
 bun run src/cli.ts serve --host <your-ssh-host> --tailscale --agents \
   --provider openrouter --model google/gemini-4-neon --api-key-file /path/to/key
 
-# Anthropic / OpenAI / Gemini (local or SSH)
+# Anthropic / OpenAI / Google Gemini (local or SSH)
 ANTHROPIC_API_KEY=... bun run src/cli.ts serve --local --agents --cwd /path/to/project
 OPENAI_API_KEY=...    bun run src/cli.ts serve --local --agents --cwd /path/to/project
 GEMINI_API_KEY=...    bun run src/cli.ts serve --local --agents --cwd /path/to/project
@@ -242,19 +250,19 @@ src/
     bindings.ts        # Safe dot-path resolver (zero JS eval) & declarative state mutation engine
     validation.ts      # Safe IDs, script guards, POSIX shell quoting
   transport/
-    types.ts           # Transport interface
-    ssh.ts             # Multiplexed OpenSSH ControlMaster + inline POSIX cksum/wc watcher (Linux + macOS)
+    types.ts           # Transport interface (arbitrary remote path I/O, AbortSignal, home resolution)
+    ssh.ts             # Hardened OpenSSH ControlMaster (short ControlPath, MaxSessions budgeting, auto-reconnect)
     local.ts           # Identical local filesystem Transport
   core/
     app-store.ts       # Single-writer remote store, atomic publishing, revision-guarded actions, activity & chat
     op-dispatcher.ts   # Staleness-proof Worker -> Presenter op dispatcher (aliases, op_fallback, inline refresh)
-  agent/
-    llm.ts             # Streaming multi-provider client (OpenRouter, Anthropic, OpenAI, Gemini + reasoning_details)
+  harness/
+    pi-models.ts       # Pi AuthStorage + ModelRegistry resolver (~/.pi/agent/auth.json, env, --api-key-file, OpenRouter)
+    remote-ops.ts      # SSH-backed Pi Read/Write/Edit/Bash/Find/Ls operations + remote-safe grep tool
     prompts.ts         # Open-ended Worker & Presenter system prompts
-    tools.ts           # Transport-backed command/file toolbox (runs remotely over SSH!)
-    worker.ts          # Worker loop with live reasoning/command streaming & busy telemetry
-    presenter.ts       # Presenter loop with adaptive UI publishing & isolated direct-chat handler
-    orchestrator.ts    # Live-switchable async & sync coordinator + isolated presenter_inbox lane
+    pi-worker.ts       # Pi AgentSession wrapper for Worker (live streaming, mid-turn steering, dynamic contract refresh)
+    pi-presenter.ts    # Isolated Pi AgentSession wrapper for Presenter (UI publishing + direct UI-only chat)
+    meta-harness.ts    # DualAgentMetaHarness coordinating async/sync modes, steering, and independent abort
     demo-runner.ts     # Zero-API-key interactive end-to-end demo
   mcp/
     server.ts          # Zero-dep stdio JSON-RPC 2.0 MCP server with dynamic ui_<op> tools

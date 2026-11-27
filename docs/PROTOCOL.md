@@ -15,9 +15,9 @@ No remote daemon, database, Python, Node, Bun, `jq`, or listening port is requir
 | --- | --- | --- |
 | `manifest.json` | Presenter (or bridge on create/mode switch) | Atomic write (`tmp` + `mv`). Points to active `revision` (`0` = raw streaming mode). |
 | `work/events.jsonl` | Worker (plus system/action/presenter status entries) | Append-only NDJSON stream of reasoning, text, commands, output, `op_call`, `op_fallback`. |
-| `work/activity.json` | Worker & Presenter | Atomic write (`tmp` + `mv`). Live busy status + `workerEventSeq` / `presenterReviewedSeq` / `presentationBehind`. |
-| `inbox.jsonl` | Bridge (from `[TO: WORKER]`, forms, and inbox actions) | Append-only NDJSON stream consumed ONLY by Worker. |
-| `presenter_inbox.jsonl` | Bridge (from `[TO: PRESENTER]` / Presenter Chat) | Append-only NDJSON stream consumed ONLY by Presenter (never wakes or interrupts Worker). |
+| `work/activity.json` | Worker & Presenter | Atomic write (`tmp` + `mv`). Live busy status, Pi session token/cost telemetry, and sequence counters. |
+| `inbox.jsonl` | Bridge (from Worker dock, forms, and inbox actions) | Append-only NDJSON stream consumed ONLY by Worker (triggers mid-turn Pi `steer()` when active). |
+| `presenter_inbox.jsonl` | Bridge (from Presenter dock / direct UI chat) | Append-only NDJSON stream consumed ONLY by Presenter (never wakes or interrupts Worker). |
 | `presenter_chat.jsonl` | Bridge & Presenter | Append-only User ↔ Presenter direct UI conversation log. |
 | `state/<key>.json` | OpDispatcher / GUI actions / Presenter seeding | Atomic write (`tmp` + `mv`). Backs screen data bindings. |
 | `revisions/000N/` | Presenter | Immutable once `manifest.json` points to `N`. Contains `screen.json`, `contract.json`, `ops/*.sh`, `actions/*.sh`. |
@@ -31,7 +31,7 @@ Every new app starts at `revision: 0`. The client automatically displays the **R
 - Streaming `worker_text` replies
 - Presenter lifecycle updates
 
-Once the Presenter publishes Revision 1, the UI hot-swaps to the declarative GUI while keeping the **Split** / **Raw Stream** view switcher and bottom prompt bar available at all times.
+Once the Presenter publishes Revision 1, the UI hot-swaps to the declarative GUI while keeping bottom popovers for both the **Worker Raw Stream** and isolated **Presenter Chat** plus the unified prompt dock available at all times.
 
 ## Coordination Modes
 
@@ -49,8 +49,8 @@ Once the Presenter publishes Revision 1, the UI hot-swaps to the declarative GUI
 - Trades a small turn-boundary pause for maximum simplicity and zero stale calls.
 
 ## Security Boundaries
-- Local bridge binds **only** to `127.0.0.1`.
-- Validates `Origin` header and a cryptographic per-session auth token on WebSocket upgrades and API calls.
+- Local bridge binds to `127.0.0.1` by default (or strictly the Tailscale IPv4 with `--tailscale`).
+- Validates `Origin` header and a cryptographic per-session auth token (query `?token=...` + `HttpOnly; SameSite=Strict` cookie on non-loopback binds) on WebSocket upgrades and API calls.
 - Browser can only invoke named actions declared in the active revision's `contract.json`—never arbitrary shell strings.
 - Every remote path and argument is validated against strict identifier allowlists and POSIX single-quoted; payload bytes pass over `stdin` only.
 - Disconnection disables actions and flags stale data; mutations are never retried automatically.

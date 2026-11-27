@@ -18,8 +18,12 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "@mariozechner/pi-coding-agent": "^0.73.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "typebox": "^1.1.24",
     "zod": "3.25.76"
   },
   "devDependencies": {

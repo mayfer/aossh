@@ -597,17 +597,28 @@ export const PresenterChatMessageSchema = z.object({
 });
 export type PresenterChatMessage = z.infer<typeof PresenterChatMessageSchema>;
 
+export const AgentUsageStatsSchema = z.object({
+  inputTokens: z.number().int().min(0).default(0),
+  outputTokens: z.number().int().min(0).default(0),
+  totalTokens: z.number().int().min(0).default(0),
+  costUsd: z.number().min(0).default(0),
+  contextPercent: z.number().min(0).max(100).optional(),
+});
+export type AgentUsageStats = z.infer<typeof AgentUsageStatsSchema>;
+
 export const AppActivityStateSchema = z.object({
   worker: z.object({
     status: z.enum(["idle", "working", "waiting_sync", "error"]).default("idle"),
     detail: z.string().optional(),
     updatedAt: z.string(),
+    stats: AgentUsageStatsSchema.optional(),
   }),
   presenter: z.object({
     status: z.enum(["idle", "working", "publishing", "done", "error"]).default("idle"),
     detail: z.string().optional(),
     updatedAt: z.string(),
     lastRevision: z.number().int().min(0).optional(),
+    stats: AgentUsageStatsSchema.optional(),
   }),
   workerEventSeq: z.number().int().min(0).default(0),
   presenterReviewedSeq: z.number().int().min(0).default(0),
@@ -688,6 +699,12 @@ export type BridgeClientMessage =
     }
   | { type: "set_mode"; requestId: string; appId: string; mode: CoordinationMode }
   | { type: "trigger_presenter_sync"; requestId: string; appId: string }
+  | {
+      type: "abort_agent";
+      requestId: string;
+      appId: string;
+      target: "worker" | "presenter";
+    }
   | { type: "ping" };
 
 export type BridgeServerMessage =

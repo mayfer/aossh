@@ -17,7 +17,9 @@ export interface AgentAttachment {
   label: string;
   ensureApp(appId: string, workspaceCwd?: string): Promise<void>;
   triggerPresenterSync?(appId: string): Promise<Contract | null>;
+  notifyInbox?(appId: string): Promise<void>;
   notifyPresenterInbox?(appId: string): Promise<void>;
+  abortAgent?(appId: string, target: "worker" | "presenter"): Promise<void>;
   stopAll?(): void;
 }
 
@@ -96,6 +98,7 @@ export class BridgeServer {
   private readonly watchers = new Map<string, ActiveAppWatcher>();
   private server: Server<WsClientData> | null = null;
   private unsubscribeConn: (() => void) | null = null;
+  private resolvedDefaultCwd: string | null = null;
 
   constructor(private readonly options: BridgeServerOptions) {
     this.store = new AppStore(options.transport);
@@ -106,6 +109,17 @@ export class BridgeServer {
     this.webDistDir =
       options.webDistDir ?? path.resolve(import.meta.dir, "../../dist/web");
     this.devCorsOrigin = options.devCorsOrigin;
+    this.resolvedDefaultCwd = options.defaultWorkspaceCwd ?? null;
+  }
+
+  private async getDefaultWorkspaceCwd(): Promise<string | undefined> {
+    if (this.resolvedDefaultCwd) return this.resolvedDefaultCwd;
+    try {
+      this.resolvedDefaultCwd = await this.options.transport.resolveHomeDir();
+      return this.resolvedDefaultCwd;
+    } catch {
+      return undefined;
+    }
   }
 
   get port(): number {
@@ -473,8 +487,9 @@ export class BridgeServer {
 
     if (this.options.agentAttachment) {
       const manifest = await this.store.readManifest(appId).catch(() => null);
+      const fallbackCwd = await this.getDefaultWorkspaceCwd();
       void this.options.agentAttachment
-        .ensureApp(appId, manifest?.workspaceCwd ?? this.options.defaultWorkspaceCwd)
+        .ensureApp(appId, manifest?.workspaceCwd ?? fallbackCwd)
         .catch(() => {});
     }
   }
@@ -604,16 +619,17 @@ export class BridgeServer {
           return;
 
         case "create_app": {
+          const fallbackCwd = await this.getDefaultWorkspaceCwd();
           const manifest = await this.store.createApp({
             appId: msg.appId,
             title: msg.title,
             mode: msg.mode ?? "async",
-            workspaceCwd: msg.workspaceCwd ?? this.options.defaultWorkspaceCwd,
+            workspaceCwd: msg.workspaceCwd ?? fallbackCwd,
           });
           if (this.options.agentAttachment) {
             await this.options.agentAttachment.ensureApp(
               manifest.appId,
-              manifest.workspaceCwd ?? this.options.defaultWorkspaceCwd,
+              manifest.workspaceCwd ?? fallbackCwd,
             );
           }
           if (msg.initialPrompt && msg.initialPrompt.trim()) {
@@ -628,6 +644,9 @@ export class BridgeServer {
               revision: 0,
               text,
             });
+            if (this.options.agentAttachment?.notifyInbox) {
+              void this.options.agentAttachment.notifyInbox(manifest.appId);
+            }
           }
           await this.sendAppsList();
           await this.attachClientToApp(ws, manifest.appId);
@@ -663,9 +682,10 @@ export class BridgeServer {
             return;
           }
           if (this.options.agentAttachment) {
+            const fallbackCwd = await this.getDefaultWorkspaceCwd();
             await this.options.agentAttachment.ensureApp(
               msg.appId,
-              manifest.workspaceCwd ?? this.options.defaultWorkspaceCwd,
+              manifest.workspaceCwd ?? fallbackCwd,
             );
           }
           await this.store.appendEvent(msg.appId, {
@@ -680,6 +700,9 @@ export class BridgeServer {
           });
           const watcher = this.watchers.get(msg.appId);
           if (watcher) void this.refreshEventsForWatcher(watcher);
+          if (this.options.agentAttachment?.notifyInbox) {
+            void this.options.agentAttachment.notifyInbox(msg.appId);
+          }
           this.send(ws, {
             type: "request_ack",
             requestId: msg.requestId,
@@ -712,9 +735,10 @@ export class BridgeServer {
             return;
           }
           if (this.options.agentAttachment) {
+            const fallbackCwd = await this.getDefaultWorkspaceCwd();
             await this.options.agentAttachment.ensureApp(
               msg.appId,
-              manifest.workspaceCwd ?? this.options.defaultWorkspaceCwd,
+              manifest.workspaceCwd ?? fallbackCwd,
             );
           }
           // Strictly isolated from Worker inbox.jsonl and work/events.jsonl!
@@ -766,6 +790,9 @@ export class BridgeServer {
             void this.refreshStateForWatcher(watcher);
             void this.refreshEventsForWatcher(watcher);
           }
+          if (result.ok && this.options.agentAttachment?.notifyInbox) {
+            void this.options.agentAttachment.notifyInbox(msg.appId);
+          }
           return;
         }
 
@@ -796,11 +823,34 @@ export class BridgeServer {
             });
             return;
           }
+          const fallbackCwd = await this.getDefaultWorkspaceCwd();
+          const manifest = await this.store.readManifest(msg.appId).catch(() => null);
           await this.options.agentAttachment.ensureApp(
             msg.appId,
-            this.options.defaultWorkspaceCwd,
+            manifest?.workspaceCwd ?? fallbackCwd,
           );
           void this.options.agentAttachment.triggerPresenterSync(msg.appId);
+          this.send(ws, {
+            type: "request_ack",
+            requestId: msg.requestId,
+            ok: true,
+            appId: msg.appId,
+          });
+          return;
+        }
+
+        case "abort_agent": {
+          assertSafeId(msg.appId, "appId");
+          if (!this.options.agentAttachment?.abortAgent) {
+            this.send(ws, {
+              type: "request_ack",
+              requestId: msg.requestId,
+              ok: false,
+              error: "No live agent attachment supports abort.",
+            });
+            return;
+          }
+          await this.options.agentAttachment.abortAgent(msg.appId, msg.target);
           this.send(ws, {
             type: "request_ack",
             requestId: msg.requestId,

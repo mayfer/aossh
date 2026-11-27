@@ -164,6 +164,28 @@ body,
   gap: 6px;
 }
 
+.bios-agent-group {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.bios-stop-btn {
+  padding: 3px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: #6b1420;
+  color: #ffe4e6;
+  cursor: pointer;
+}
+
+.bios-stop-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .bios-agent-pill {
   display: inline-flex;
   align-items: center;
@@ -543,6 +565,54 @@ body,
 .bios-caret {
   font-size: 10px;
   opacity: 0.75;
+}
+
+.bios-unread-badge {
+  background: var(--bios-yellow);
+  color: var(--bios-deep);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 5px;
+  line-height: 15px;
+}
+
+.bios-unread-badge.cyan {
+  background: var(--bios-cyan);
+  color: var(--bios-deep);
+}
+
+.bios-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.bios-stat-card {
+  background: #05153d;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bios-stat-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--bios-yellow);
+}
+
+.bios-stat-head.cyan {
+  color: var(--bios-cyan);
+}
+
+.bios-stat-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--bios-ink);
 }
 
 .bios-prompt-input {

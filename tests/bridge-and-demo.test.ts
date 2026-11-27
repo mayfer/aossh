@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { DemoAgentRunner } from "../src/agent/demo-runner.ts";
-import { detectLlmConfig } from "../src/agent/llm.ts";
+import { DemoAgentRunner } from "../src/harness/demo-runner.ts";
+import { resolvePiRuntime } from "../src/harness/pi-models.ts";
 import { BridgeServer } from "../src/bridge/server.ts";
 import type { BridgeServerMessage } from "../src/shared/schema.ts";
 import { LocalTransport } from "../src/transport/local.ts";
@@ -50,14 +50,14 @@ describe("BridgeServer security & live demo end-to-end", () => {
     const keyFile = path.join(root, "openrouter.key");
     await fs.writeFile(keyFile, "sk-or-test-key-123\n", "utf8");
 
-    const llmCfg = detectLlmConfig("worker", {
+    const piRuntime = resolvePiRuntime("worker", {
       provider: "openrouter",
-      model: "google/gemini-2.5-pro",
+      model: "google/gemini-4-neon",
       apiKeyFile: keyFile,
     });
-    expect(llmCfg?.provider).toBe("openrouter");
-    expect(llmCfg?.apiKey).toBe("sk-or-test-key-123");
-    expect(llmCfg?.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(piRuntime?.model.provider).toBe("openrouter");
+    expect(piRuntime?.model.id).toBe("google/gemini-4-neon");
+    expect(piRuntime?.model.baseUrl).toBe("https://openrouter.ai/api/v1");
 
     const transport = new LocalTransport({ baseDir: root, pollIntervalMs: 80 });
     const bridge = new BridgeServer({
